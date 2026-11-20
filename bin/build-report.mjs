@@ -11,8 +11,9 @@ const bundle = await build({
   write: false,
 });
 
-const dir = "pkg-py/src/reactlog/assets";
-await mkdir(dir, { recursive: true });
-await copyFile("viewer/reactlog.html", dir + "/reactlog.html");
-await copyFile("viewer/reactlog.css", dir + "/reactlog.css");
-await writeFile(dir + "/reactlog.js", bundle.outputFiles[0].contents);
+for (const dir of ["pkg-py/src/reactlog/assets", "pkg-r/inst/report"]) {
+  await mkdir(dir, { recursive: true });
+  await copyFile("viewer/reactlog.html", dir + "/reactlog.html");
+  await copyFile("viewer/reactlog.css", dir + "/reactlog.css");
+  await writeFile(dir + "/reactlog.js", bundle.outputFiles[0].contents);
+}
