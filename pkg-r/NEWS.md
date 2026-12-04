@@ -2,6 +2,8 @@
 
 * `reactlog_show()`, `reactlog_render()`, and the live app shortcut open the shared Reactlog report. You can send someone the rendered HTML file and they can explore it offline.
 
+* Reports for large apps (200 or more reactive nodes) are easier to read. They open on the current activity instead of every node, hide nodes that have no dependencies and never ran, and fold nodes that share a name prefix, such as `input$viz_xvar` and `output$viz_plot`, into a group you can click to expand. The "All nodes" choice and the unused-nodes button next to the node count bring everything back.
+
 * The report legend groups states, links, and timeline symbols in a table. User marks, errors, and isolated links appear when the loaded log contains them.
 
 * `reactlog_render(source_file = ...)` includes an app's source in the App code tab. The Reactivity sample includes its `app.R` in both the live and saved demo reports.

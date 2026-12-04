@@ -435,3 +435,88 @@ def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None
     }""")
     assert layout["appRight"] < layout["modLeftMin"]
     assert layout["intersections"] == []
+
+
+def test_large_report_hides_unused_nodes_until_asked(page: Page) -> None:
+    nodes = [
+        {"id": f"input:{i}", "label": f"input.field{i}", "role": "source", "type": "input"}
+        for i in range(299)
+    ]
+    nodes[0]["label"] = "clientData$url_search"
+    nodes.append({"id": "out", "label": "plot", "role": "observer", "type": "output"})
+    data = {
+        "nodes": nodes,
+        "edges": [{"from": "input:1", "to": "out"}, {"from": "input:2", "to": "out"}],
+        "events": [{"action": "idle", "time": 0}],
+    }
+    page.set_content(format_reactlog_html(data, ""))
+    expect(page.locator("#activity-select")).to_have_value("flush")
+    expect(page.locator("#filter-node-count")).to_have_text("3 of 300 nodes")
+    unused = page.locator("#btn-unused-nodes")
+    expect(unused).to_have_text("297 unused hidden")
+    unused.click()
+    expect(unused).to_have_text("Hide 297 unused")
+    expect(page.locator("#filter-node-count")).to_have_text("300 of 300 nodes")
+    expect(page.locator(".graph-node")).to_have_count(300)
+    expect(page.locator(".graph-edge")).to_have_count(2)
+    aspect = page.locator("#graph-content").evaluate(
+        "graph => { const box = graph.getBBox(); return box.width / box.height; }"
+    )
+    assert 0.8 < aspect < 3
+
+    page.locator("#search-input").fill("plot")
+    page.get_by_role("option", name="plot Output").click()
+    expect(page.locator("#filter-node-count")).to_have_text("3 of 300 nodes")
+    page.locator("#search-clear").click()
+    expect(page.locator(".graph-node")).to_have_count(300)
+
+
+def test_inspector_keeps_long_code_labels_in_a_disclosure(page: Page) -> None:
+    label = "reactive({\n  var_class <- get_class(data())\n  result <- format_every_column(var_class)\n  result\n})"
+    data = {
+        "nodes": [
+            {"id": "r1", "label": label, "type": "calc", "role": "conductor"},
+            {"id": "out", "label": "plot", "type": "output", "role": "observer"},
+        ],
+        "edges": [{"from": "r1", "to": "out"}],
+        "events": [
+            {"action": "enter", "node_id": "r1", "time": 0.1},
+            {"action": "enter", "node_id": "out", "time": 0.2},
+            {"action": "idle", "time": 0.3},
+        ],
+    }
+    page.set_content(format_reactlog_html(data, ""))
+    page.locator("#btn-toggle-inspector").click()
+    page.locator('.graph-node[data-id="r1"]').click()
+    expect(page.locator("#insp-title")).not_to_contain_text("format_every_column")
+    expect(page.locator("#why-title")).to_have_text("Why it ran")
+    page.get_by_text("Full label", exact=True).click()
+    expect(page.locator("#insp-full-label")).to_have_text(label)
+    page.locator('.graph-node[data-id="out"]').click()
+    connection = page.locator("#insp-upstream-list button").first
+    expect(connection).to_have_attribute("title", label)
+    expect(connection).not_to_contain_text("format_every_column")
+
+
+def test_large_report_collapses_groups_inferred_from_names(page: Page) -> None:
+    features = [f"tool{i}" for i in range(50)]
+    nodes, edges = [], []
+    for feature in features:
+        for field in ("x", "y", "z"):
+            node_id = f"input:{feature}_{field}"
+            nodes.append({"id": node_id, "label": f"input${feature}_{field}", "role": "source", "type": "input"})
+            edges.append({"from": node_id, "to": f"out:{feature}"})
+        nodes.append({"id": f"out:{feature}", "label": f"output${feature}_plot", "role": "observer", "type": "output"})
+    nodes.append({"id": "input:dataset", "label": "input$dataset", "role": "source", "type": "input"})
+    edges.append({"from": "input:dataset", "to": "out:tool0"})
+    data = {"nodes": nodes, "edges": edges, "events": [{"action": "idle", "time": 0}]}
+    page.set_content(format_reactlog_html(data, ""))
+
+    expect(page.locator("#filter-node-count")).to_have_text("201 of 201 nodes")
+    expect(page.locator(".graph-node")).to_have_count(51)
+    expect(page.locator(".graph-edge")).to_have_count(1)
+    page.locator('.graph-node[data-id="module:tool0"]').click()
+    expect(page.locator(".graph-node")).to_have_count(54)
+    expect(page.locator(".module-box")).to_contain_text("Group tool0")
+    page.locator(".module-collapse-btn").click()
+    expect(page.locator(".graph-node")).to_have_count(51)

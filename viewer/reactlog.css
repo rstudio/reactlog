@@ -219,6 +219,9 @@
     .graph-edge:hover { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.8px !important; }
     .graph-edge.is-isolated { opacity: 1; stroke: var(--text-muted); stroke-dasharray: 5 4; }
     .graph-edge.is-inactive { stroke: var(--text-muted); stroke-dasharray: 1 5; opacity: 1; }
+    .is-overview .graph-edge { opacity: 0.32; stroke-width: 4px; }
+    .is-zoomed-out .is-overview .graph-node text { visibility: hidden; }
+    .is-zoomed-out .is-overview .graph-node:not(.is-selected) .node-card { filter: none; }
     .legend-swatch { width: 14px; height: 14px; border: 1.5px solid var(--node-stroke); border-radius: 4px; }
     .legend-line { display: inline-block; width: 16px; border-top: 2px solid var(--text-muted); }
     .legend-line.is-isolated { border-top-style: dashed; }
@@ -282,32 +285,29 @@
     .inspector-container { flex-shrink: 0; min-width: 0; padding: 0.8rem; display: flex; flex-direction: column; gap: 0.75rem; overflow-wrap: anywhere; }
 
     /* Why Card */
-    .why-card { background: var(--card-bg); border: 1.5px solid var(--accent); border-radius: 9px; padding: 0.85rem; display: flex; flex-direction: column; gap: 0.6rem; box-shadow: 0 4px 16px rgba(0,0,0,0.14); position: relative; }
+    .why-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.45rem; }
     .why-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
     .why-title { font: 800 0.86rem var(--sans); color: var(--text); line-height: 1.3; }
-    .why-narrative { font-size: 0.74rem; color: var(--text); line-height: 1.5; background: var(--surface-2); border-radius: 6px; padding: 0.6rem 0.7rem; border-left: 3px solid var(--accent); display: flex; flex-direction: column; gap: 0.35rem; }
-    .why-section-title { font: 750 0.66rem var(--mono); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 0.2rem; }
+    .why-narrative { font-size: 0.74rem; color: var(--text-muted); line-height: 1.5; display: flex; flex-direction: column; gap: 0.35rem; }
+    .why-section-title { font: 650 0.72rem var(--sans); color: var(--text); margin-top: 0.15rem; }
     .why-causes-list { list-style: none; padding-left: 0; display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.72rem; }
-    .why-causes-list li { display: flex; align-items: center; gap: 0.35rem; }
-    .why-causes-list li::before { content: "•"; color: var(--accent); font-weight: bold; }
-    .why-dag-tree { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem; background: var(--surface-3); border-radius: 7px; border: 1px solid var(--border); overflow-x: auto; }
-    .dag-parents-col { display: flex; flex-direction: column; gap: 0.35rem; justify-content: center; }
-    .dag-bracket { color: var(--accent); font-size: 0.9rem; font-weight: bold; }
-    .dag-target-col { display: flex; align-items: center; }
-    .flow-node-pill { font: 700 0.68rem var(--mono); padding: 0.22rem 0.48rem; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--border); cursor: pointer; color: var(--text); display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; }
-    .flow-node-pill:hover { border-color: var(--accent); color: var(--accent); background: var(--surface); }
-    .flow-node-pill.is-trigger { background: color-mix(in srgb, var(--source) 18%, var(--surface)); border-color: var(--source); color: var(--source); }
-    .flow-node-pill.is-target { background: color-mix(in srgb, var(--output) 18%, var(--surface)); border-color: var(--output); color: var(--output); font-weight: 800; }
+    .why-causes-list li::before { content: "•"; color: var(--accent); margin-right: 0.4rem; }
 
     /* Simplified Node Details */
     .node-details-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.45rem; }
-    .node-details-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
-    .node-details-name { flex: 1 1 12rem; min-width: 0; font: 750 0.84rem var(--mono); color: var(--text); }
-    .node-details-meta { font: 600 0.68rem var(--mono); color: var(--text-muted); }
+    .node-details-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 0.5rem; }
+    .node-details-name { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 0.84rem var(--mono); color: var(--text); }
+    .node-details-meta { font: 600 0.7rem var(--sans); color: var(--text-muted); }
+    .node-details-meta span:empty { display: none; }
+    .node-details-meta span + span:not(:empty)::before { content: " · "; }
+    #btn-filter-lineage[hidden] { display: none; }
+    .node-label-details { color: var(--text-muted); font: 600 0.7rem var(--sans); }
+    .node-label-details summary { cursor: pointer; }
+    .node-label-details pre { max-height: 12rem; overflow: auto; margin: 0.35rem 0 0; padding: 0.5rem; border-radius: 5px; background: var(--source-panel-bg); color: var(--source-panel-text); font: 0.7rem/1.5 var(--mono); white-space: pre-wrap; }
     .node-connections { display: flex; flex-direction: column; gap: 0.3rem; margin-top: 0.2rem; }
-    .connections-label { font-size: 0.66rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .connections-label { font-size: 0.72rem; font-weight: 650; color: var(--text-muted); }
     .connections-pills { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-    .conn-pill { font: 650 0.68rem var(--mono); padding: 0.18rem 0.4rem; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--text); cursor: pointer; }
+    .conn-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font: 550 0.68rem var(--mono); padding: 0.2rem 0.4rem; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--text); cursor: pointer; }
     .conn-pill:hover { border-color: var(--accent); color: var(--accent); }
     .conn-pill-empty { font: 500 0.68rem var(--mono); color: var(--text-muted); font-style: italic; }
 

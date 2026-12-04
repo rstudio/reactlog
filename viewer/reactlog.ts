@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactlogData, ReactlogNode } from "./types";
-import { checkTraceVersion, reactiveEventState, replayGraph, traceForReplay } from "./replay";
+import { checkTraceVersion, inferNodeGroups, reactiveEventState, replayGraph, traceForReplay } from "./replay";
 import type { ReactlogTrace } from "./replay";
 
 declare let reactlogData: ReactlogData;
@@ -22,6 +22,10 @@ const ICONS = {
 };
 
 const ALL_ROLES = ['source', 'conductor', 'effect', 'output'];
+const LARGE_GRAPH_NODE_COUNT = 200;
+const MAX_LOOSE_COLUMN = 12;
+// Play advances about a quarter as fast as holding the right arrow key.
+const PLAY_STEP_MS = 150;
 let currentStep = 0;
 let isPlaying = false;
 let playTimer: any = null;
@@ -33,6 +37,9 @@ let activeRoles = new Set(['source', 'conductor', 'observer', 'effect', 'output'
 let hideClientData = true;
 let changedNodesOnly = false;
 let changedNodeIds: any = null;
+// Nodes with no edge that never ran. Large graphs hide them until asked.
+const unusedNodeIds: Set<string> = new Set();
+let showUnused = true;
 let activeBurstIndex = 0;
 let zoomLevel = 1;
 let panOffset = { x: 0, y: 0 };
@@ -125,6 +132,25 @@ function buildGraphIndices() {
       executionCounts.set(nid, (executionCounts.get(nid) || 0) + 1);
     }
   });
+
+  const connected = new Set(edges.flatMap((e: any) => [e.from, e.to]));
+  unusedNodeIds.clear();
+  nodes.forEach((n: any) => { if (!connected.has(n.id) && !executionCounts.get(n.id)) unusedNodeIds.add(n.id); });
+}
+
+function isLargeGraph() {
+  return (reactlogData.nodes?.length ?? 0) >= LARGE_GRAPH_NODE_COUNT;
+}
+
+// A node's box in the graph: its Shiny module, or a group inferred from names.
+function nodeGroup(n: any): string {
+  return n.module || n.group || '';
+}
+
+function toggleUnusedNodes() {
+  showUnused = !showUnused;
+  refreshExploration();
+  fitGraph();
 }
 
 function getUpstreamNodes(nodeId: any) {
@@ -214,6 +240,7 @@ function filterLineageForNode(nodeId: any) {
   syncSearchClearButton();
   closeSearchChoices();
   if (node && isClientDataNode(node)) setClientDataVisibility('show');
+  if (node && nodeGroup(node)) { collapsedModules.delete(nodeGroup(node)); autoCollapsedGroups.delete(nodeGroup(node)); }
   if (node && changedNodeIds && !changedNodeIds.has(node.id)) changedNodesOnly = false;
   activeRoles = new Set(['source', 'conductor', 'observer', 'effect', 'output']);
   selectNode(nodeId);
@@ -992,6 +1019,13 @@ function getActiveFlushNodeIds(wave: any) {
   if (!wave) return new Set();
   const set: Set<any> = new Set();
   if (wave.isInit && !wave.recorded) {
+    // A large app defines far more than it runs at startup; show what ran.
+    const ran = isLargeGraph()
+      ? (reactlogData.events || []).slice(wave.startStep, wave.endStep + 1)
+        .filter((ev: any) => ['enter', 'valueChange', 'invalidateStart'].includes(ev.action || ev.event))
+        .map((ev: any) => ev.node_id || ev.id)
+      : [];
+    if (ran.length) return new Set(ran);
     (reactlogData.nodes || []).forEach((n: any) => {
       set.add(n.id);
       set.add(cleanName(n.id));
@@ -1128,9 +1162,10 @@ function filterFlushStage(stage: any) {
 
 function toggleCollapseAllModules() {
   toggleSettingsMenu(false);
-  const allMods = new Set(filterItems((reactlogData.nodes || []).map((n: any) => n.module), Boolean));
+  const allMods = new Set(filterItems((reactlogData.nodes || []).map(nodeGroup), Boolean));
   if (collapsedModules.size >= allMods.size) {
     collapsedModules.clear();
+    autoCollapsedGroups.clear();
   } else {
     allMods.forEach((m: any) => collapsedModules.add(m));
   }
@@ -1278,6 +1313,7 @@ function getScopedNodes(step = currentStep) {
     const roleKey = nodeRoleKey(n);
     if (lineage ? !lineage.has(n.id) : ((!activeRoles.has(roleKey) || !activeRoles.has(n.role)) || (searchQuery && !Number.isFinite(nodeSearchScore(n, searchQuery))))) return false;
     if (hideClientData && isClientDataNode(n)) return false;
+    if (!showUnused && !searchQuery && unusedNodeIds.has(n.id)) return false;
     if (changedNodesOnly && changedNodeIds && !changedNodeIds.has(n.id)) return false;
     if (active && !active.has(n.id) && !active.has(cleanName(n.id))) return false;
     if (selectedStageFilter && wave) {
@@ -1296,6 +1332,10 @@ function refreshExploration() {
 
 function updateFilterState(nodes: any) {
   (document.getElementById('filter-node-count') as any).textContent = `${nodes.length} of ${(reactlogData.nodes || []).length} nodes`;
+  const unusedBtn = (document.getElementById('btn-unused-nodes') as any);
+  unusedBtn.hidden = !isLargeGraph() || !unusedNodeIds.size || unusedNodeIds.size === (reactlogData.nodes || []).length;
+  unusedBtn.textContent = showUnused ? `Hide ${unusedNodeIds.size} unused` : `${unusedNodeIds.size} unused hidden`;
+  unusedBtn.setAttribute('aria-pressed', String(!showUnused));
   syncSearchClearButton();
   const clientSelect = (document.getElementById('clientdata-select') as any);
   if (clientSelect) clientSelect.value = hideClientData ? 'hide' : 'show';
@@ -1330,7 +1370,21 @@ function init() {
   }
   replayTrace = traceForReplay(reactlogData);
   initTheme();
+  const large = isLargeGraph();
+  autoCollapsedGroups.clear();
+  if (large) {
+    hideClientData = false;
+    document.querySelector<HTMLSelectElement>('#clientdata-select')!.value = 'show';
+    toggleRecording(false);
+    const groups = inferNodeGroups(reactlogData.nodes || [], reactlogData.edges || []);
+    (reactlogData.nodes || []).forEach((n) => {
+      const group = groups.get(n.id);
+      if (group) { n.group = group; autoCollapsedGroups.add(group); }
+    });
+  }
   buildGraphIndices();
+  // Hiding every node would leave an empty graph.
+  showUnused = !large || unusedNodeIds.size === (reactlogData.nodes?.length ?? 0);
   buildActionWaves();
   changedNodeIds = findChangedNodes();
 
@@ -1353,7 +1407,7 @@ function init() {
   updateFlushUI();
   fitGraph();
   toggleInspector(false);
-  setViewMode('full');
+  setViewMode(large ? 'flush' : 'full');
 }
 
 const reactiveStateColors: Record<string, string> = { ready: 'var(--state-ready)', calculating: 'var(--state-calculating)', invalidating: 'var(--state-invalidating)', invalidated: 'var(--state-invalidated)', frozen: 'var(--state-frozen)', error: 'var(--state-error)' };
@@ -1621,6 +1675,11 @@ function renderEventList() {
   });
 }
 
+function inspectorName(node: ReactlogNode | string) {
+  const label = nodeDisplayName(node).replace(/\s+/g, ' ').trim();
+  return label.length > 52 ? label.slice(0, 51).trimEnd() + '…' : label;
+}
+
 function explainWhyNodeRan(nodeId: any, stepIdx: any) {
   const events = reactlogData.events || reactlogData.log || [];
   if (!nodeId) return null;
@@ -1652,7 +1711,7 @@ function explainWhyNodeRan(nodeId: any, stepIdx: any) {
   const directParents = Array.from(adjUpstream.get(nodeId) || []).map((p: any) => nodeIndex.get(p) || { id: p, label: nodeDisplayName(p) });
 
   if (ranInBurst) {
-    const question = `Why did ${targetLabel} ${questionVerb}?`;
+    const question = 'Why it ran';
     const execTime = (burstEventForNode && (burstEventForNode.time_sec !== undefined ? burstEventForNode.time_sec : burstEventForNode.time))
       || (curWave ? curWave.time : 0);
 
@@ -1676,18 +1735,18 @@ function explainWhyNodeRan(nodeId: any, stepIdx: any) {
     let narrative = '';
     if (targetNode.role === 'source' || targetNode.type === 'input') {
       const valChange = curWave && curWave.humanAction ? curWave.humanAction : targetLabel;
-      narrative = `<p><strong>${escapeHTML(targetLabel)}</strong> changed (${escapeHTML(valChange)}) at ${escapeHTML(formatTime(execTime))}.</p>`;
+      narrative = `<p>Changed at ${escapeHTML(formatTime(execTime))}.</p><p title="${escapeHTML(valChange)}">${escapeHTML(inspectorName(valChange))}</p>`;
     } else {
-      narrative = `<p><strong>${escapeHTML(targetLabel)}</strong> ${escapeHTML(questionVerb)} at ${escapeHTML(formatTime(execTime))}.</p>`;
+      narrative = `<p>Ran at ${escapeHTML(formatTime(execTime))}.</p>`;
       if (activeParents.length > 0) {
-        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list">${activeParents.map((p: any) => '<li><strong>' + escapeHTML(nodeDisplayName(p)) + '</strong> recalculated</li>').join('')}</ul>`;
+        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list">${activeParents.map((p: any) => '<li><strong>' + escapeHTML(inspectorName(p)) + '</strong> recalculated</li>').join('')}</ul>`;
       } else if (directParents.length > 0) {
-        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list">${directParents.map((p: any) => '<li><strong>' + escapeHTML(nodeDisplayName(p)) + '</strong> changed</li>').join('')}</ul>`;
+        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list">${directParents.map((p: any) => '<li><strong>' + escapeHTML(inspectorName(p)) + '</strong> changed</li>').join('')}</ul>`;
       } else if (curWave && curWave.humanAction) {
-        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list"><li><strong>${escapeHTML(curWave.humanAction)}</strong></li></ul>`;
+        narrative += `<div class="why-section-title">Immediate causes:</div><ul class="why-causes-list"><li><strong>${escapeHTML(inspectorName(curWave.humanAction))}</strong></li></ul>`;
       }
       if (inactiveParents.length > 0) {
-        narrative += `<div class="why-section-title" style="margin-top:0.4rem;opacity:0.75">Other potential dependencies:</div><div style="font:500 0.68rem var(--mono);color:var(--text-muted)">${inactiveParents.map((p: any) => escapeHTML(nodeDisplayName(p))).join(', ')}</div>`;
+        narrative += `<div class="why-section-title" style="margin-top:0.4rem;opacity:0.75">Other potential dependencies:</div><div style="font:500 0.68rem var(--mono);color:var(--text-muted)">${inactiveParents.map((p: any) => escapeHTML(inspectorName(p))).join(', ')}</div>`;
       }
     }
 
@@ -1703,7 +1762,7 @@ function explainWhyNodeRan(nodeId: any, stepIdx: any) {
     };
   } else {
     const actionName = curWave ? (curWave.humanAction || curWave.triggerLabel || 'this action') : 'this action';
-    const question = `${targetLabel} did not ${questionVerb}`;
+    const question = 'Why it did not run';
 
     let lastExec: any = null;
     for (let i = (curWave ? curWave.startStep - 1 : stepIdx); i >= 0; i--) {
@@ -1719,16 +1778,16 @@ function explainWhyNodeRan(nodeId: any, stepIdx: any) {
     if (curWave && curWave.invalidatedNodes && curWave.invalidatedNodes.size > 0) {
       const invParents = filterItems(directParents, (p: any) => curWave.invalidatedNodes.has(p.id));
       if (invParents.length > 0) {
-        upstreamNote = `Upstream dependencies invalidated: ${invParents.map((p: any) => escapeHTML(nodeDisplayName(p))).join(', ')}`;
+        upstreamNote = `Upstream dependencies invalidated: ${invParents.map((p: any) => escapeHTML(inspectorName(p))).join(', ')}`;
       }
     }
-    let narrative = `<div class="did-not-run-banner" style="background:color-mix(in srgb, var(--surface-3) 80%, transparent);border:1px solid var(--border);border-radius:6px;padding:0.5rem 0.6rem;margin-bottom:0.4rem"><div style="font:700 0.72rem var(--sans);color:var(--text)">Did not ${questionVerb} during ${escapeHTML(actionName)}</div><div style="font:500 0.68rem var(--sans);color:var(--text-muted);margin-top:0.2rem">No execution of <strong>${escapeHTML(targetLabel)}</strong> was recorded during this action.</div><div style="font:500 0.64rem var(--mono);color:var(--text-dim);margin-top:0.2rem">${upstreamNote}</div></div>`;
+    let narrative = `<p>Did not ${questionVerb} during ${escapeHTML(inspectorName(actionName))}.</p><p>${upstreamNote}</p>`;
     if (lastExec) {
       const lastTime = lastExec.time_sec !== undefined ? lastExec.time_sec : (lastExec.time || 0);
       narrative += `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:0.3rem"><span style="font:500 0.66rem var(--mono);color:var(--text-muted)">Last ran at ${escapeHTML(formatTime(lastTime))}</span><button type="button" class="btn mini" data-seek-step="${lastExec.step}">Jump to run</button></div>`;
     }
     if (directParents.length > 0) {
-      narrative += `<div class="why-section-title" style="margin-top:0.5rem">Potential dependencies:</div><div style="font:500 0.68rem var(--mono);color:var(--text-muted)">${directParents.map((p: any) => escapeHTML(nodeDisplayName(p))).join(', ')}</div>`;
+      narrative += `<div class="why-section-title" style="margin-top:0.5rem">Potential dependencies:</div><div style="font:500 0.68rem var(--mono);color:var(--text-muted)">${directParents.map((p: any) => escapeHTML(inspectorName(p))).join(', ')}</div>`;
     }
 
     return {
@@ -1754,7 +1813,9 @@ function renderInspector() {
 
   const whyTitle = (document.getElementById('why-title') as any);
   const whyStory = (document.getElementById('why-story') as any);
-  const whyFlow = (document.getElementById('why-cascade-flow') as any);
+  const labelDetails = document.querySelector<HTMLDetailsElement>('#insp-label-details')!;
+  const fullLabel = document.getElementById('insp-full-label')!;
+  const filterBtn = document.getElementById('btn-filter-lineage')!;
 
   if (node) {
     const explanation = explainWhyNodeRan(node.id, currentStep);
@@ -1762,135 +1823,57 @@ function renderInspector() {
       whyTitle.textContent = explanation.question;
       whyStory.innerHTML = explanation.narrative;
 
-      whyFlow.innerHTML = '';
-      if (explanation.directParents.length > 1) {
-        const parentsCol = document.createElement('div');
-        parentsCol.className = 'dag-parents-col';
-        explanation.directParents.forEach((p: any) => {
-          const pill = document.createElement('button');
-          pill.type = 'button';
-          pill.className = 'flow-node-pill is-trigger';
-          pill.innerHTML = nodeLabelHTML(p);
-          pill.onclick = () => selectNode(p.id);
-          parentsCol.appendChild(pill);
-        });
-        whyFlow.appendChild(parentsCol);
-
-        const bracket = document.createElement('div');
-        bracket.className = 'dag-bracket';
-        bracket.textContent = '➔';
-        whyFlow.appendChild(bracket);
-
-        const targetCol = document.createElement('div');
-        targetCol.className = 'dag-target-col';
-        const targetPill = document.createElement('button');
-        targetPill.type = 'button';
-        targetPill.className = 'flow-node-pill is-target';
-        targetPill.innerHTML = nodeLabelHTML(node);
-        targetCol.appendChild(targetPill);
-        whyFlow.appendChild(targetCol);
-      } else if (explanation.directParents.length === 1) {
-        const p = explanation.directParents[0];
-        const pPill = document.createElement('button');
-        pPill.type = 'button';
-        pPill.className = 'flow-node-pill is-trigger';
-        pPill.innerHTML = nodeLabelHTML(p);
-        pPill.onclick = () => selectNode(p.id);
-        whyFlow.appendChild(pPill);
-
-        const arrow = document.createElement('span');
-        arrow.className = 'dag-bracket';
-        arrow.textContent = '➔';
-        whyFlow.appendChild(arrow);
-
-        const targetPill = document.createElement('button');
-        targetPill.type = 'button';
-        targetPill.className = 'flow-node-pill is-target';
-        targetPill.innerHTML = nodeLabelHTML(node);
-        whyFlow.appendChild(targetPill);
-      } else {
-        const targetPill = document.createElement('button');
-        targetPill.type = 'button';
-        targetPill.className = 'flow-node-pill is-trigger is-target';
-        targetPill.innerHTML = nodeLabelHTML(node);
-        whyFlow.appendChild(targetPill);
-      }
     }
 
     const kind = nodeKind(node);
-    (document.getElementById('insp-title') as any).innerHTML = nodeLabelHTML(node) + ' (' + escapeHTML(kind.label) + ')';
+    const label = nodeDisplayName(node);
+    const shortLabel = inspectorName(node);
+    document.getElementById('insp-title')!.innerHTML = nodeLabelHTML({ ...node, label: shortLabel });
+    if (fullLabel.textContent !== label) labelDetails.open = false;
+    fullLabel.textContent = label;
+    labelDetails.hidden = label === shortLabel;
     const execCounts = getNodeExecutionCounts();
     const execCount = execCounts.get(node.id) || 0;
-    (document.getElementById('insp-meta-line') as any).textContent = filterItems([node.source_file, node.line ? `Line ${node.line}` : 'Unknown'], Boolean).join(' · ');
+    document.getElementById('insp-meta-line')!.textContent = [node.source_file, node.line && `Line ${node.line}`].filter(Boolean).join(' · ');
     const runsEl = (document.getElementById('insp-runs-badge') as any);
     if (runsEl) {
-      runsEl.innerHTML = execCount > 0 ? `· Runs: <b>${execCount}×</b>` : '';
+      runsEl.textContent = execCount > 0 ? `${execCount} run${execCount === 1 ? '' : 's'}` : '';
     }
 
-    const downstreamSec = (document.getElementById('insp-downstream-section') as any);
-    const downstreamWrap = (document.getElementById('insp-downstream-list') as any);
-    downstreamWrap.innerHTML = '';
-    const children = Array.from(adjDownstream.get(node.id) || []);
-    if (children.length === 0) {
-      downstreamSec.hidden = true;
-    } else {
-      downstreamSec.hidden = false;
-      children.forEach((c: any) => {
-        const cNode = nodeIndex.get(c);
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'conn-pill';
-        pill.innerHTML = cNode ? nodeLabelHTML(cNode) : escapeHTML(c);
-        pill.onclick = () => selectNode(c);
-        downstreamWrap.appendChild(pill);
-      });
+    for (const [direction, adjacent] of [['downstream', adjDownstream], ['upstream', adjUpstream]] as const) {
+      const section = document.getElementById('insp-' + direction + '-section')!;
+      const list = document.getElementById('insp-' + direction + '-list')!;
+      const ids = [...(adjacent.get(node.id) || [])];
+      section.hidden = ids.length === 0;
+      list.replaceChildren(...ids.map(id => {
+        const connection = nodeIndex.get(id) || id;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'conn-pill';
+        button.title = nodeDisplayName(connection);
+        button.textContent = inspectorName(connection);
+        button.onclick = () => selectNode(id);
+        return button;
+      }));
     }
 
-    const upstreamSec = (document.getElementById('insp-upstream-section') as any);
-    const upstreamWrap = (document.getElementById('insp-upstream-list') as any);
-    upstreamWrap.innerHTML = '';
-    const parents = Array.from(adjUpstream.get(node.id) || []);
-    if (parents.length === 0) {
-      upstreamSec.hidden = true;
-    } else {
-      upstreamSec.hidden = false;
-      parents.forEach((p: any) => {
-        const pNode = nodeIndex.get(p);
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'conn-pill';
-        pill.innerHTML = pNode ? nodeLabelHTML(pNode) : escapeHTML(p);
-        pill.onclick = () => selectNode(p);
-        upstreamWrap.appendChild(pill);
-      });
-    }
-
-    const inspType = (document.getElementById('insp-type') as any);
-    if (inspType) inspType.textContent = kind.label;
-    const inspStatus = (document.getElementById('insp-status') as any);
-    if (inspStatus) inspStatus.textContent = ev.status || 'active';
-
-    const filterBtn = (document.getElementById('btn-filter-lineage') as any);
-    if (filterBtn) filterBtn.style.display = 'inline-flex';
-
+    document.getElementById('insp-type')!.textContent = kind.label;
+    filterBtn.hidden = false;
     renderInlineSource(node);
   } else if (ev) {
-    const filterBtn = (document.getElementById('btn-filter-lineage') as any);
-    if (filterBtn) filterBtn.style.display = 'none';
+    filterBtn.hidden = true;
+    labelDetails.hidden = true;
 
     const evTitle = nodeDisplayName(ev.node_id || ev.id || ev.node_label || ev.label || ev.action || ev.event);
     whyTitle.textContent = evTitle;
     whyStory.innerHTML = `<p>${escapeHTML(formatEventDetails(ev) || 'Step #' + currentStep)}</p>`;
-    whyFlow.innerHTML = '';
 
     (document.getElementById('insp-title') as any).textContent = evTitle;
-    (document.getElementById('insp-meta-line') as any).textContent = '—';
+    document.getElementById('insp-meta-line')!.textContent = '';
     const runsEl = (document.getElementById('insp-runs-badge') as any);
     if (runsEl) runsEl.textContent = '';
     const inspType = (document.getElementById('insp-type') as any);
     if (inspType) inspType.textContent = ev.phase === 'init' ? 'Initialization event' : (ev.action || 'Event');
-    const inspStatus = (document.getElementById('insp-status') as any);
-    if (inspStatus) inspStatus.textContent = ev.status || 'active';
     (document.getElementById('insp-upstream-section') as any).hidden = true;
     (document.getElementById('insp-downstream-section') as any).hidden = true;
   }
@@ -2032,6 +2015,13 @@ function clearNodeSelection() {
 }
 
 const collapsedModules: Set<any> = new Set();
+// Inferred groups start collapsed, but only while the view is too big to read.
+const autoCollapsedGroups: Set<string> = new Set();
+let autoCollapseActive = false;
+
+function isCollapsed(name: any) {
+  return collapsedModules.has(name) || (autoCollapseActive && autoCollapsedGroups.has(name));
+}
 
 // Rank the condensed graph: cycles share a rank, every other edge goes right.
 function dependencyRanks(nodes: any, edges: any) {
@@ -2300,7 +2290,7 @@ function graphEdgePath(edge: any, positions: any, nodeWidth: any, nodeHeight: an
 }
 
 function toggleModule(name: any) {
-  if (collapsedModules.has(name)) collapsedModules.delete(name);
+  if (isCollapsed(name)) { collapsedModules.delete(name); autoCollapsedGroups.delete(name); }
   else collapsedModules.add(name);
   renderGraph(); fitGraph();
 }
@@ -2369,7 +2359,8 @@ function getNodeShapePath(n: any, p: any, width: any, height: any) {
 }
 
 function graphRepresentative(node: ReactlogNode) {
-  return node.module && collapsedModules.has(node.module) ? `module:${node.module}` : node.id;
+  const group = nodeGroup(node);
+  return group && isCollapsed(group) ? `module:${group}` : node.id;
 }
 
 function renderGraph() {
@@ -2393,12 +2384,14 @@ function renderGraph() {
   const scopedNodes = getScopedNodes();
   (document.getElementById('empty-graph-message') as any).hidden = !(changedNodesOnly && changedNodeIds && !scopedNodes.length && !searchQuery);
   updateFilterState(scopedNodes);
+  autoCollapseActive = scopedNodes.length >= LARGE_GRAPH_NODE_COUNT;
   scopedNodes.forEach((n: any) => {
-    if (n.module && collapsedModules.has(n.module)) {
+    const name = nodeGroup(n);
+    if (name && isCollapsed(name)) {
       const id = graphRepresentative(n);
       representatives.set(n.id, id);
       if (!moduleNodes.has(id)) {
-        const group = { id, label: n.module, type: 'module', role: 'conductor', module: n.module, members: [] };
+        const group = { id, label: name, type: 'module', role: 'conductor', module: name, members: [] };
         moduleNodes.set(id, group); visibleNodes.push(group);
       }
       moduleNodes.get(id).members.push(n.id);
@@ -2418,24 +2411,52 @@ function renderGraph() {
     } else if (related) edgeKeys.get(key).related = true;
   });
 
-  const ranks = dependencyRanks(nodes, edges);
+  const overview = nodes.length >= LARGE_GRAPH_NODE_COUNT;
+  svg.classList.toggle('is-overview', overview);
+  const ranks = overview ? new Map() : dependencyRanks(nodes, edges);
   const colWidth = 350, rowHeight = 92, nodeWidth = 280, nodeHeight = 64;
+  const linkedIds = new Set(edges.flatMap((e: any) => [e.from, e.to]));
+  const layoutBand = (members: ReactlogNode[], top: number) => {
+    const grid = (items: ReactlogNode[], firstRow: number) => {
+      const columns = Math.ceil(Math.sqrt(items.length * 1.65 * rowHeight / colWidth));
+      const ordered = items.slice().sort((a, b) =>
+        ALL_ROLES.indexOf(nodeRoleKey(a)) - ALL_ROLES.indexOf(nodeRoleKey(b))
+      );
+      return {
+        rows: firstRow + Math.ceil(items.length / columns),
+        positions: Object.fromEntries(ordered.map((node, index) => [node.id, {
+          x: 150 + (index % columns) * colWidth,
+          y: top + 40 + (firstRow + Math.floor(index / columns)) * rowHeight,
+        }])),
+      };
+    };
+    if (overview) return grid(members, 0);
+    // Many nodes with no visible edge would all rank first and form one tall
+    // column, so wrap them into a grid under the connected part.
+    const loose = members.filter((n) => !linkedIds.has(n.id));
+    if (loose.length <= MAX_LOOSE_COLUMN) return arrangeGraphBand(members, edges, ranks, top, colWidth, rowHeight);
+    const linked = members.filter((n) => linkedIds.has(n.id));
+    const main = linked.length ? arrangeGraphBand(linked, edges, ranks, top, colWidth, rowHeight) : { positions: {}, rows: 0 };
+    const rest = grid(loose, main.rows);
+    return { rows: rest.rows, positions: { ...main.positions, ...rest.positions } };
+  };
   const pos: Record<string, any> = {};
   const totalNodesByModule: Map<any, any> = new Map();
   (reactlogData.nodes || []).forEach((n: any) => {
-    const mKey = n.module || '';
+    const mKey = nodeGroup(n);
     totalNodesByModule.set(mKey, (totalNodesByModule.get(mKey) || 0) + 1);
   });
 
+  const autoGroupNames = new Set((reactlogData.nodes || []).map((n: any) => n.group).filter(Boolean));
   const bands: Map<any, any> = new Map();
-  nodes.forEach((n: any) => { const key = n.module || ''; if (!bands.has(key)) bands.set(key, []); bands.get(key).push(n); });
+  nodes.forEach((n: any) => { const key = n.type === 'module' ? '' : nodeGroup(n); if (!bands.has(key)) bands.set(key, []); bands.get(key).push(n); });
   const hasAppBand = bands.has('');
   const hasNamedModules = [...bands.keys()].some((name: any) => name !== '');
   const placedBands: any[] = [];
   let top = 70;
   if (hasAppBand && hasNamedModules) {
     const appMembers = bands.get('');
-    const appLayout = arrangeGraphBand(appMembers, edges, ranks, 70, colWidth, rowHeight);
+    const appLayout = layoutBand(appMembers, 70);
     Object.assign(pos, appLayout.positions);
     const appLeft = Math.min(...appMembers.map((n: any) => pos[n.id].x)) - nodeWidth / 2 - 20;
     const appRight = Math.max(appLeft + 320, Math.max(...appMembers.map((n: any) => pos[n.id].x)) + nodeWidth / 2 + 20);
@@ -2443,7 +2464,7 @@ function renderGraph() {
     let modMinX = Infinity;
     for (const [name, members] of bands) {
       if (!name) continue;
-      const layout = arrangeGraphBand(members, edges, ranks, top, colWidth, rowHeight);
+      const layout = layoutBand(members, top);
       Object.assign(pos, layout.positions);
       members.forEach((n: any) => { if (pos[n.id].x < modMinX) modMinX = pos[n.id].x; });
       placedBands.push({ name, members, rows: layout.rows, top });
@@ -2457,7 +2478,7 @@ function renderGraph() {
     placedBands.unshift({ name: '', members: appMembers, rows: appLayout.rows, top: 70 + appShiftY });
   } else {
     for (const [name, members] of bands) {
-      const layout = arrangeGraphBand(members, edges, ranks, top, colWidth, rowHeight);
+      const layout = layoutBand(members, top);
       Object.assign(pos, layout.positions);
       placedBands.push({ name, members, rows: layout.rows, top });
       top += layout.rows * rowHeight + 75;
@@ -2470,7 +2491,7 @@ function renderGraph() {
     }
   });
   for (const { name, members, rows, top: bandTop } of placedBands) {
-    if (!name || !collapsedModules.has(name)) {
+    {
       const left = Math.min(...members.map((n: any) => pos[n.id].x)) - nodeWidth / 2 - 20;
       const right = Math.max(...members.map((n: any) => pos[n.id].x)) + nodeWidth / 2 + 20;
       const box = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -2480,7 +2501,7 @@ function renderGraph() {
         box.setAttribute('data-module', String(name));
         box.setAttribute('tabindex', '0');
         box.setAttribute('role', 'region');
-        box.setAttribute('aria-label', `Module ${name}`);
+        box.setAttribute('aria-label', `${autoGroupNames.has(name) ? 'Group' : 'Module'} ${name}`);
         box.onkeydown = (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleModule(name); } };
       }
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -2515,7 +2536,7 @@ function renderGraph() {
         label.setAttribute('y', String(bandTop - 8));
         label.setAttribute('fill', String(isLight ? '#315575' : '#a4c7e7'));
         label.setAttribute('font-size', '12');
-        label.innerHTML = nodeLabelHTML({ label: name, module: name }, true) + escapeHTML(` · ${countText} · click to collapse`);
+        label.innerHTML = (autoGroupNames.has(name) ? 'Group ' : '') + nodeLabelHTML({ label: name, module: name }, true) + escapeHTML(` · ${countText} · click to collapse`);
         headerBtn.appendChild(label);
 
         const textWidth = (label.getComputedTextLength && label.getComputedTextLength()) || (name.length * 8 + 190);
@@ -2595,7 +2616,10 @@ function renderGraph() {
         : (isInvalidatedEdge || (activeEvent.node_id === e.to && (activeEvent.event === 'dependsOn' || activeEvent.event === 'propagate' || activeEvent.action === 'dependsOn'))));
 
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      const d = graphEdgePath(e, pos, nodeWidth, nodeHeight, edges);
+      const direction = p2.x >= p1.x ? 1 : -1;
+      const d = overview
+        ? `M ${p1.x + direction * nodeWidth / 2} ${p1.y} L ${p2.x - direction * nodeWidth / 2} ${p2.y}`
+        : graphEdgePath(e, pos, nodeWidth, nodeHeight, edges);
       path.setAttribute('d', String(d));
       path.setAttribute('fill', 'none');
       path.setAttribute('stroke-linecap', 'butt');
@@ -3091,7 +3115,7 @@ function togglePlay() {
         fromStart = false;
         if (step === null) togglePlay();
         else seekTo(step);
-      }, 600);
+      }, PLAY_STEP_MS);
     }
   }
 }
@@ -3175,7 +3199,7 @@ function nodeSearchScore(node: any, query: any) {
   const moduleOnly = query.startsWith('module:');
   if (moduleOnly) {
     const needle = query.slice(7).trim().toLowerCase();
-    const module = String(node.module || '__root__').toLowerCase();
+    const module = String(nodeGroup(node) || '__root__').toLowerCase();
     return !needle || module.includes(needle) ? 0 : Infinity;
   }
   const idOnly = query.startsWith('id:');
@@ -3189,7 +3213,7 @@ function nodeSearchScore(node: any, query: any) {
     if (nid.includes(needle) || nlabel.includes(needle) || nname.includes(needle)) return 1;
     return Infinity;
   }
-  const fields = [node.id, node.label, node.name, node.type, node.role, node.module];
+  const fields = [node.id, node.label, node.name, node.type, node.role, node.module, node.group];
   let best = Infinity;
   fields.forEach((field: any) => {
     const value = String(field || '').toLowerCase();
@@ -3364,7 +3388,10 @@ function setupPanZoom() {
 
 function applyZoom() {
   const g = (document.getElementById('viewport-g') as any);
-  if (g) g.setAttribute('transform', `translate(${panOffset.x}, ${panOffset.y}) scale(${zoomLevel})`);
+  if (g) {
+    g.setAttribute('transform', `translate(${panOffset.x}, ${panOffset.y}) scale(${zoomLevel})`);
+    g.classList.toggle('is-zoomed-out', zoomLevel < 0.65);
+  }
 }
 
 function zoomAt(factor: any, x?: any, y?: any) {
@@ -3954,6 +3981,7 @@ const reactlogExports = {
   toggleChangedNodes,
   setClientDataVisibility,
   toggleClientData,
+  toggleUnusedNodes,
   updateFlushUI,
   getScopedNodes,
   refreshExploration,
@@ -4091,6 +4119,7 @@ export {
   toggleChangedNodes,
   setClientDataVisibility,
   toggleClientData,
+  toggleUnusedNodes,
   updateFlushUI,
   getScopedNodes,
   refreshExploration,

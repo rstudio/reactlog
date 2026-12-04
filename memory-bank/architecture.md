@@ -9,6 +9,17 @@ R package paths below are relative to `pkg-r/`. JavaScript source paths are rela
 
 The report UI lives in `viewer/`. Both packages embed the same HTML, CSS and JavaScript in their output. Run `npm run build-report` at the repository root to update the installed assets in both packages.
 
+### Large graphs in the report viewer
+
+`viewer/reactlog.ts` treats a log with `LARGE_GRAPH_NODE_COUNT` (200) or more nodes differently, so that dense apps stay readable:
+
+- `init()` opens on "Current activity" (`setViewMode('flush')`) and hides unused nodes (`unusedNodeIds`: no edge and never ran). The `#btn-unused-nodes` button toggles them.
+- `inferNodeGroups()` in `viewer/replay.ts` sets `node.group` from name prefixes (`input$viz_xvar` gives `viz`) for nodes with no Shiny module. `nodeGroup(n)` returns the module or the group; rendering uses it wherever it draws boxes.
+- Inferred groups start in `autoCollapsedGroups`. They are drawn collapsed only while the scoped node count is at least 200 (`autoCollapseActive`), so a single interaction still shows real nodes.
+- Collapsed tiles share the App band, and nodes with no visible edge are wrapped into a grid when there are more than `MAX_LOOSE_COLUMN`. Without this the ranked layout becomes one tall column.
+
+Small graphs take none of these paths. Browser tests for both live in `pkg-py/tests/test_graph.py`.
+
 ## R and Python entry points
 
 R checks the log version, filters by session through `reactlog_write()`, and embeds the JSON in the shared template. `reactlog_show()` opens the resulting HTML file. Shiny's live endpoint and iframe module serve the same self-contained file from `reactlog_render()`.
