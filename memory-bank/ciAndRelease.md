@@ -61,7 +61,7 @@ builds into the `dev/` sub-site, and a release version builds the main site.
 pkgdown 2.x copies only `pkgdown/assets/` to the site root. `website.R`:
 
 - copies `readme-images/` to `pkgdown/assets/readme-images/`,
-- renders the cranwhales sample through the local R package and writes its self-contained HTML to `pkgdown/assets/demo/reactlog.html`.
+- renders the cranwhales sample to `pkgdown/assets/demo/reactlog.html`, plus the Reactivity sample and its `app.R` to `pkgdown/assets/demo/reactivity.html`.
 
 To test locally: `Rscript .github/shiny-workflows/website.R`, then
 `pkgdown::build_site()`, and check `pkg-r/docs/demo/reactlog.html` and
