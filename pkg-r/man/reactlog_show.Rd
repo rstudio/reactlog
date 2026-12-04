@@ -5,7 +5,13 @@
 \alias{reactlog_show}
 \title{Reactive Log Visualizer}
 \usage{
-reactlog_render(log, session_token = NULL, time = TRUE)
+reactlog_render(
+  log,
+  session_token = NULL,
+  time = TRUE,
+  source_file = getOption("reactlog.source_file"),
+  video_file = NULL
+)
 
 reactlog_show(log = shiny::reactlog(), time = TRUE, ...)
 }
@@ -18,6 +24,12 @@ Defaults to all sessions.}
 
 \item{time}{A boolean that specifies whether or not to display the
 time that each reactive takes to calculate a result.}
+
+\item{source_file}{Optional path to the app's R source file. The report
+includes its contents in the App code tab. Set the \code{reactlog.source_file}
+option to show source in a local app's live report.}
+
+\item{video_file}{Optional WebM recording. Keep it next to the exported HTML.}
 
 \item{...}{Arguments passed on to \code{reactlog_render()}, such as \code{session_token}.}
 }

@@ -471,9 +471,6 @@
     .timeline-marker:hover, .timeline-marker:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
     .timeline-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); pointer-events: none; z-index: 4; }
     .timeline-playhead::before { content: ''; position: absolute; left: -3px; top: -3px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--playhead-bg); }
-    .timeline-key { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; color: var(--text-muted); font: 600 12px var(--sans); }
-    .timeline-key .legend-label { color: var(--text); font: 700 12px var(--sans); }
-    .timeline-key span { display: inline-flex; align-items: center; gap: 5px; }
     .timeline-key i { display: inline-block; width: 3px; height: 12px; border-radius: 1px; background: var(--timeline-idle); }
     .timeline-key .key-output { height: 8px; border-radius: 2px; background: var(--timeline-output); }
     .timeline-key .key-mark { background: var(--timeline-mark); border-radius: 1px; }
@@ -487,8 +484,15 @@
     #btn-graph-legend { anchor-name: --legend-anchor; width: 20px; height: 20px; min-height: 20px; border-radius: 999px; font: 700 0.72rem var(--sans); padding: 0; }
     #btn-graph-legend.is-active, #btn-json-menu.is-active { background: var(--surface-3); border-color: var(--accent); color: var(--accent); }
     .graph-legend-popover:not(:popover-open), .json-menu:not(:popover-open) { display: none; }
-    .graph-legend-popover { margin: 0; inset: auto; position: fixed; max-width: min(560px, calc(100vw - 24px)); padding: 0.65rem 0.8rem; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); z-index: 60; }
-    .graph-legend-popover:popover-open { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .graph-legend-popover { margin: 0; inset: auto; position: fixed; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 0; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); z-index: 60; }
+    .graph-legend-table { border-collapse: collapse; font: 600 12px var(--sans); }
+    .graph-legend-table th { background: var(--surface-2); text-align: left; border-bottom: 1px solid var(--border); }
+    .graph-legend-table th, .graph-legend-table td { padding: 0.5rem clamp(0.35rem, 1.5vw, 0.75rem); vertical-align: top; }
+    .graph-legend-table :is(th, td) + :is(th, td) { border-left: 1px solid var(--border); }
+    .graph-legend-table ul { margin: 0; padding: 0; list-style: none; }
+    .graph-legend-table .legend-item { display: grid; grid-template-columns: 22px 1fr; gap: 6px; align-items: center; min-height: 24px; padding: 0; }
+    .graph-legend-table .legend-item[hidden] { display: none; }
+    .legend-key { display: grid; place-items: center; width: 22px; height: 20px; border-radius: 4px; background: var(--surface-2); }
     .json-menu-wrap { position: relative; display: inline-flex; }
     #btn-json-menu { anchor-name: --json-anchor; gap: 0.25rem; }
     .json-menu { margin: 0; inset: auto; position: fixed; min-width: 152px; padding: 0.35rem; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28); z-index: 60; }

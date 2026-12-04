@@ -17,6 +17,8 @@ Python's `load_reactlog_json()` prepares a saved trace. `format_reactlog_html()`
 
 The cross-language Chromium test in `tests/test_report_parity.py` opens output from both installed packages. The pkgdown demo uses the R renderer with the cranwhales sample log.
 
+`reactlog_record()` runs a local Shiny app in a child R process and connects to a dedicated Chrome profile through Chromote. It combines browser actions with the selected Shiny session's log and aligns their timestamps with the first captured video frame. FFmpeg encodes the Chrome frames as a WebM beside the report.
+
 ## Original Cytoscape viewer (`srcts/`)
 
 Entry point is `srcts/index.ts`, which wires DOM elements from `reactlog.html` to the modules below on page load.

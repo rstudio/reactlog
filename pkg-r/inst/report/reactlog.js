@@ -1497,6 +1497,11 @@ var ReactlogViewer = (() => {
     renderEventList();
     renderGraph();
     initTraceTimeline();
+    const availableKeys = new Set(timelineStops.map(({ kind }) => kind));
+    if (reactlogData.edges?.some((edge) => edge.isolated)) availableKeys.add("isolated");
+    document.querySelectorAll("[data-trace-key]").forEach((key) => {
+      key.hidden = !availableKeys.has(key.dataset.traceKey ?? "");
+    });
     seekTo(0);
     updateFlushUI();
     fitGraph();
@@ -2997,7 +3002,10 @@ var ReactlogViewer = (() => {
       updateSyncStatus("Recording complete");
     }, { signal });
     video.addEventListener("timeupdate", () => syncGraphToTime(video.currentTime), { signal });
-    video.addEventListener("seeked", () => syncGraphToTime(video.currentTime), { signal });
+    video.addEventListener("seeked", () => {
+      syncGraphToTime(video.currentTime);
+      if (video.paused && !video.ended) updateSyncStatus(`Paused at ${formatTime(video.currentTime)}`);
+    }, { signal });
   }
   function updateSourceHighlight() {
     const events = reactlogData.events || reactlogData.log || [];

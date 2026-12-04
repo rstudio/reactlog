@@ -912,7 +912,7 @@ def out():
                 "source_file": "app.py",
             },
         ],
-        "edges": [{"from": "input:x", "to": "output:out"}],
+        "edges": [{"from": "input:x", "to": "output:out", "isolated": True}],
         "events": [
             {
                 "step": 0,
@@ -1081,6 +1081,15 @@ def test_video_speed_setting_controls_the_recording(page: Page):
     for rate in (0.5, 0.25, 1):
         speed.select_option(str(rate))
         expect(video).to_have_js_property("playbackRate", rate)
+
+
+def test_paused_video_status_follows_a_seek(page: Page):
+    page.set_content(format_reactlog_html(timeline_report(), CODE, video_path="demo.webm"))
+    page.locator("#session-video").evaluate("""video => {
+        Object.defineProperty(video, 'currentTime', { value: 3.2 });
+        video.dispatchEvent(new Event('seeked'));
+    }""")
+    expect(page.locator("#video-sync-status")).to_contain_text("Paused at 3.2s", timeout=1000)
 
 
 def test_playback_speed_setting_defaults_to_step_and_switches_modes(page: Page):

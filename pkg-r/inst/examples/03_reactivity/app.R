@@ -36,4 +36,7 @@ server <- function(input, output) {
   ### end module server
 }
 
-shinyApp(ui = ui, server = server)
+shinyApp(ui = ui, server = server, onStart = function() {
+  old_options <- options(reactlog.source_file = normalizePath("app.R"))
+  onStop(function() options(old_options), session = NULL)
+})
