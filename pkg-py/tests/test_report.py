@@ -132,6 +132,7 @@ def test_activity_and_explanation_use_node_names(precomputed: bool):
         "formatHumanValue",
         "formatTime",
         "nodeDisplayName",
+        "inspectorName",
         "waveToBurst",
         "buildActionWaves",
         "getCurrentFlushIndex",

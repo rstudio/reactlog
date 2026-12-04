@@ -14,6 +14,7 @@ export interface ReactlogNode {
   line?: number;
   endLine?: number;
   module?: string;
+  group?: string;
   render_type?: string;
   scope?: string;
   executionCount?: number;
