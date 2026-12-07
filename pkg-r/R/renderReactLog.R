@@ -2,8 +2,12 @@
 #' @rdname reactlog_show
 #' @param session_token token to be used to subset which session is displayed.
 #'   Defaults to all sessions.
-#' @param source_file Optional path to the app's R source file. The report
-#'   includes its contents in the App code tab. Set the `reactlog.source_file`
+#' @param source_file Optional paths to the app's R source files. A path can
+#'   be a file or a directory; a directory adds every `.R` file in it. Name a
+#'   directory to choose the folder name shown in the report, for example
+#'   `c(radiant.data = system.file("app", package = "radiant.data"))`. The
+#'   report shows these files in the App code tab. Files that the log names and
+#'   that exist on this computer are added too. Set the `reactlog.source_file`
 #'   option to show source in a local app's live report.
 #' @param video_file Optional WebM recording. Keep it next to the exported HTML.
 reactlog_render <- function(
@@ -12,9 +16,8 @@ reactlog_render <- function(
 ) {
   log <- reactlog_upgrade(log)
   json <- as.character(reactlog_write(log, file = NULL, session_token = session_token))
-  if (!is.null(source_file)) {
-    code <- paste(readLines(source_file, encoding = "UTF-8", warn = FALSE), collapse = "\n")
-    sources <- stats::setNames(list(code), basename(source_file))
+  sources <- read_sources(c(source_file, logged_source_files(log)))
+  if (length(sources)) {
     json <- paste0(
       '{"log":', json, ',"sources":',
       jsonlite::toJSON(sources, auto_unbox = TRUE), "}"
@@ -50,4 +53,36 @@ reactlog_render <- function(
   file <- tempfile(fileext = ".html")
   write_utf8(html, file = file)
   file
+}
+
+# Files that the log's source references name, when they can still be read here.
+logged_source_files <- function(log) {
+  files <- lapply(log, function(entry) if (is.list(entry)) entry$srcfile)
+  files <- unique(as.character(unlist(files)))
+  files <- files[!is.na(files) & nzchar(files)]
+  files[file.exists(files) & !dir.exists(files)]
+}
+
+# Read files and directories of R code into a named list of file contents.
+# A directory gives "<folder>/<path in folder>"; a file gives its base name.
+read_sources <- function(paths) {
+  if (!length(paths)) return(list())
+  labels <- names(paths)
+  if (is.null(labels)) labels <- rep("", length(paths))
+  found <- lapply(seq_along(paths), function(i) {
+    path <- paths[[i]]
+    if (!dir.exists(path)) {
+      name <- if (nzchar(labels[[i]])) labels[[i]] else basename(path)
+      return(data.frame(name = name, path = path))
+    }
+    files <- list.files(path, pattern = "\\.[rR]$", recursive = TRUE)
+    folder <- if (nzchar(labels[[i]])) labels[[i]] else basename(normalizePath(path))
+    data.frame(name = file.path(folder, files, fsep = "/"), path = file.path(path, files))
+  })
+  found <- do.call(rbind, found)
+  found <- found[!duplicated(normalizePath(found$path, mustWork = TRUE)), ]
+  found$name <- make.unique(found$name)
+  lapply(stats::setNames(found$path, found$name), function(path) {
+    paste(readLines(path, encoding = "UTF-8", warn = FALSE), collapse = "\n")
+  })
 }

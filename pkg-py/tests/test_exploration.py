@@ -463,7 +463,11 @@ def test_module_search_filters_nodes_and_clears(page: Page, query: str):
     set_activity_mode(page, "full")
     page.locator("#search-input").fill(query)
     expect(page.locator(".graph-node")).to_have_count(2)
-    expect(page.locator("#search-results button")).to_have_count(2)
+    expect(page.locator("#search-results button:not(.search-module)")).to_have_count(2)
+    # A plain name also offers the module itself.
+    expect(page.locator("#search-results .search-module")).to_have_count(
+        1 if query == "analysis" else 0
+    )
     page.locator("#search-input").press("Escape")
     expect(page.locator(".graph-node")).to_have_count(5)
     expect(page.locator("#module-filter-select, #phase-filter-select")).to_have_count(0)
@@ -637,7 +641,7 @@ def test_update_labels_and_view_controls(page: Page):
     page.locator("#btn-settings").click()
     activity_select = page.locator("#activity-select")
     expect(activity_select).to_be_visible()
-    expect(activity_select).to_have_value("full")
+    expect(activity_select).to_have_value("highlight")
     expect(page.locator("#flush-counter-badge")).to_have_count(0)
     expect(page.locator("#scrubber-range")).to_have_attribute(
         "aria-valuetext", re.compile(r"Initial render")
@@ -880,7 +884,10 @@ def test_report_uses_names_and_highlights_module_names(page: Page):
     ).to_have_text("scatter")
     search = page.locator("#search-input")
     search.fill("scatter")
-    choice = page.locator("#search-results button").first
+    expect(page.locator("#search-results .search-module")).to_have_text(
+        re.compile("module: scatter")
+    )
+    choice = page.locator("#search-results button:not(.search-module)").first
     expect(choice).to_contain_text("input.scatter-y_var")
     expect(choice).not_to_contain_text("R45")
     choice.click()
@@ -1158,7 +1165,7 @@ def test_filtered_module_box_shows_fractional_node_count(page: Page):
     reset_graph_view(page)
     expect(page.locator(".app-box text")).to_have_text("App · 3 nodes")
     expect(page.locator('.module-box[data-module="analysis"] text')).to_have_text(
-        "analysis · 2 nodes · click to collapse"
+        "analysis · 2 nodes"
     )
 
     page.locator("#search-input").fill("other")
@@ -1233,3 +1240,21 @@ def test_secondary_timeline_displays_friendly_node_names_for_anonymous_effects(
     expect(inv_pill).to_contain_text("effect (counter2), effect (counter3)")
     expect(inv_pill).not_to_contain_text("r19")
     expect(inv_pill).not_to_contain_text("r30")
+
+
+def test_auto_highlight_follows_the_running_node(page: Page):
+    page.set_content(format_reactlog_html(report(), CODE))
+    expect(page.locator("#activity-select")).to_have_value("highlight")
+    page.locator("#btn-play").focus()
+    seen = set()
+    last = int(page.locator("#scrubber-range").get_attribute("max") or "0")
+    for _ in range(last):
+        page.keyboard.press("ArrowRight")
+        highlighted = page.locator(".graph-node.is-highlighted")
+        assert highlighted.count() <= 1
+        if highlighted.count():
+            seen.add(highlighted.text_content())
+            # Every node stays on screen, and the others keep their state colour.
+            expect(page.locator(".graph-node")).to_have_count(5)
+            assert page.locator(".graph-node.is-dimmed").count() > 0
+    assert len(seen) > 1

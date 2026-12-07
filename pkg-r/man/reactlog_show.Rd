@@ -25,8 +25,12 @@ Defaults to all sessions.}
 \item{time}{A boolean that specifies whether or not to display the
 time that each reactive takes to calculate a result.}
 
-\item{source_file}{Optional path to the app's R source file. The report
-includes its contents in the App code tab. Set the \code{reactlog.source_file}
+\item{source_file}{Optional paths to the app's R source files. A path can
+be a file or a directory; a directory adds every \code{.R} file in it. Name a
+directory to choose the folder name shown in the report, for example
+\code{c(radiant.data = system.file("app", package = "radiant.data"))}. The
+report shows these files in the App code tab. Files that the log names and
+that exist on this computer are added too. Set the \code{reactlog.source_file}
 option to show source in a local app's live report.}
 
 \item{video_file}{Optional WebM recording. Keep it next to the exported HTML.}
@@ -56,11 +60,11 @@ in the process, not just for a particular application or session.
 
 As an alternative to pressing \preformatted{Ctrl/Cmd+F3}--for example, if you
 are using reactives outside of the context of a Shiny
-application--you can run the \code{\link[shiny:reactlogShow]{shiny::reactlogShow()}} function, which will
+application--you can run the \code{\link[shiny:reactlog]{shiny::reactlogShow()}} function, which will
 generate the reactive log visualization as a static HTML file and
 launch it in your default browser. In this case, refreshing your
 browser will not load new activity into the report; you will need to
-call \code{\link[shiny:reactlogShow]{shiny::reactlogShow()}} explicitly.
+call \code{\link[shiny:reactlog]{shiny::reactlogShow()}} explicitly.
 
 For security and performance reasons, do not enable the reactlog
 in production environments. When the option is
@@ -85,6 +89,6 @@ reactlog_show()
 }
 }
 \seealso{
-\code{\link[shiny:reactlogShow]{shiny::reactlogShow()}} and
+\code{\link[shiny:reactlog]{shiny::reactlogShow()}} and
 \code{\link[=reactlog_enable]{reactlog_enable()}}
 }

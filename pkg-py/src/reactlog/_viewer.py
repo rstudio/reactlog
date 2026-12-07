@@ -821,7 +821,8 @@ def format_reactlog_html(
     formatted_source = _format_python_source_html(source_code)
     actual_video = video_path or reactlog.get("video_path")
     if actual_video and "video_path" not in reactlog:
-        reactlog["video_path"] = actual_video
+        # Copy, so the caller's trace is not changed.
+        reactlog = {**reactlog, "video_path": actual_video}
 
     rel_video = ""
     if actual_video:

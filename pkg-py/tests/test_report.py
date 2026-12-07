@@ -181,93 +181,6 @@ console.log(JSON.stringify({
     assert "r45" not in result.stdout
 
 
-def test_graph_routes_stay_outside_node_cards():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is needed to run the graph router")
-    html = format_reactlog_html({"nodes": [], "edges": [], "events": []}, "")
-    router = re.search(r"    function routeGraphEdge\([\s\S]*?\n    \}", html)
-    assert router is not None
-    edge_path = re.search(r"    function graphEdgePath\([\s\S]*?\n    \}", html)
-    assert edge_path is not None
-    filters = re.search(r"    function filterItems\([\s\S]*?\n    \}", html)
-    assert filters is not None
-    script = filters[0] + router[0] + edge_path[0] + """
-const positions = {
-  source: {x: 150, y: 650}, blocker: {x: 150, y: 450},
-  calc: {x: 500, y: 110}, middle: {x: 500, y: 650},
-  output: {x: 850, y: 650}, cycle: {x: 150, y: 850}
-};
-const edges = [
-  {from: 'source', to: 'calc'}, {from: 'source', to: 'output'},
-  {from: 'source', to: 'cycle'}, {from: 'cycle', to: 'source'},
-  {from: 'output', to: 'source'}
-];
-console.log(JSON.stringify({
-  routes: edges.map(edge => routeGraphEdge(edge, positions, 280, 64, edges)),
-  paths: edges.map(edge => graphEdgePath(edge, positions, 280, 64, edges))
-}));
-"""
-    result = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True
-    )
-    payload = json.loads(result.stdout)
-    for d in payload["paths"]:
-        assert d.startswith("M ")
-        assert " C " in d
-    centers = [(150, 650), (150, 450), (500, 110), (500, 650), (850, 650), (150, 850)]
-    for points in payload["routes"]:
-        assert len(points) >= 2
-        for first, second in zip(points, points[1:]):
-            x1, y1 = first
-            x2, y2 = second
-            assert x1 == x2 or y1 == y2
-            for x, y in centers:
-                if x1 == x2:
-                    assert not (
-                        x - 140 < x1 < x + 140
-                        and max(y1, y2) > y - 32
-                        and min(y1, y2) < y + 32
-                    )
-                else:
-                    assert not (
-                        y - 32 < y1 < y + 32
-                        and max(x1, x2) > x - 140
-                        and min(x1, x2) < x + 140
-                    )
-
-
-def test_graph_layout_groups_connected_inputs_and_aligns_dependencies():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is needed to run the graph layout")
-    html = format_reactlog_html({"nodes": [], "edges": [], "events": []}, "")
-    layout = re.search(r"    function arrangeGraphBand\([\s\S]*?\n    \}", html)
-    assert layout is not None
-    filters = re.search(r"    function filterItems\([\s\S]*?\n    \}", html)
-    assert filters is not None
-    script = filters[0] + layout[0] + """
-const nodes = ['a', 'b', 'c', 'calc', 'plot', 'summary'].map(id => ({id}));
-const ranks = new Map([['a', 0], ['b', 0], ['c', 0], ['calc', 1], ['plot', 2], ['summary', 2]]);
-const edges = [
-  {from: 'a', to: 'plot'}, {from: 'b', to: 'calc'},
-  {from: 'c', to: 'plot'}, {from: 'calc', to: 'summary'}
-];
-console.log(JSON.stringify(arrangeGraphBand(nodes, edges, ranks, 70, 350, 92)));
-"""
-    result = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True
-    )
-    layout_result = json.loads(result.stdout)
-    positions = layout_result["positions"]
-    assert layout_result["rows"] == 3
-    assert abs(positions["a"]["y"] - positions["c"]["y"]) == 92
-    assert positions["b"]["y"] == positions["calc"]["y"] == positions["summary"]["y"]
-    assert positions["b"]["x"] < positions["calc"]["x"] < positions["summary"]["x"]
-    assert (
-        abs(positions["plot"]["y"] - (positions["a"]["y"] + positions["c"]["y"]) / 2)
-        <= 46
-    )
 
 
 def test_format_reactlog_html_accessible_palette():
@@ -465,71 +378,6 @@ def test_load_reactlog_json_with_plot_preview():
     assert loaded["events"][0]["plot"]["alt"] == "Test Plot"
     assert loaded["events"][0]["plot"]["src"].startswith("data:image/png;base64")
 
-
-def test_graph_edge_ports_attach_to_chevron_and_concave_notches():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is needed to run the graph router")
-    html = format_reactlog_html({"nodes": [], "edges": [], "events": []}, "")
-    assert 'marker id="arrow" viewBox="0 0 10 10" refX="9.6"' in html
-    assert 'marker id="arrow-isolated" viewBox="0 0 10 10" refX="9.6"' in html
-    assert 'marker id="arrow-active" viewBox="0 0 10 10" refX="9.8"' in html
-    router = re.search(r"    function routeGraphEdge\([\s\S]*?\n    \}", html)
-    assert router is not None
-    edge_path = re.search(r"    function graphEdgePath\([\s\S]*?\n    \}", html)
-    assert edge_path is not None
-    filters = re.search(r"    function filterItems\([\s\S]*?\n    \}", html)
-    assert filters is not None
-    script = filters[0] + router[0] + edge_path[0] + """
-const positions = {
-  src: {x: 150, y: 110, nodeType: 'input', nodeRole: 'source'},
-  clc: {x: 500, y: 110, nodeType: 'calc', nodeRole: 'conductor'},
-  out: {x: 850, y: 110, nodeType: 'output', nodeRole: 'output'}
-};
-const edges = [
-  {from: 'src', to: 'clc'},
-  {from: 'clc', to: 'out'}
-];
-const longPositions = {
-  shared: {x: 500, y: 645, nodeType: 'calc', nodeRole: 'conductor'},
-  inp1: {x: 960, y: 110, nodeType: 'input', nodeRole: 'source'},
-  inp2: {x: 960, y: 202, nodeType: 'input', nodeRole: 'source'},
-  inp3: {x: 960, y: 294, nodeType: 'input', nodeRole: 'source'},
-  inp4: {x: 960, y: 386, nodeType: 'input', nodeRole: 'source'},
-  inp5: {x: 960, y: 478, nodeType: 'input', nodeRole: 'source'},
-  outTop: {x: 1660, y: 110, nodeType: 'output', nodeRole: 'output'},
-  outMid: {x: 1660, y: 294, nodeType: 'output', nodeRole: 'output'}
-};
-const longEdges = [
-  {from: 'shared', to: 'outTop'},
-  {from: 'shared', to: 'outMid'},
-  {from: 'inp1', to: 'outMid'},
-  {from: 'inp3', to: 'outMid'}
-];
-console.log(JSON.stringify({
-  simple: edges.map(e => graphEdgePath(e, positions, 280, 64, edges)),
-  longTop: graphEdgePath(longEdges[0], longPositions, 280, 64, longEdges),
-  longMid: graphEdgePath(longEdges[1], longPositions, 280, 64, longEdges)
-}));
-"""
-    result = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True
-    )
-    payload = json.loads(result.stdout)
-    paths = payload["simple"]
-    # src tip is 150 + 140 = 290; clc left concave notch is 500 - 140 + 20 = 380
-    assert paths[0].startswith("M 290 110 ")
-    assert paths[0].endswith(" 380 110")
-    # clc tip is 500 + 140 = 640; out left concave notch is 850 - 140 + 20 = 730
-    assert paths[1].startswith("M 640 110 ")
-    assert paths[1].endswith(" 730 110")
-    # Multi-bend edges must enter concave target notches horizontally at target y.
-    for d in (payload["longTop"], payload["longMid"]):
-        assert " L " not in d
-        coords = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", d)]
-        pairs = list(zip(coords[::2], coords[1::2]))
-        assert pairs[-4][1] == pairs[-3][1] == pairs[-2][1] == pairs[-1][1]
-        assert pairs[-4][0] < 1520 < pairs[-1][0]
 
 
 def test_load_reactlog_json_marks_isolated_edges():
@@ -897,3 +745,13 @@ def test_saved_report_embeds_trace_and_links_relative_video(tmp_path: Path):
     assert 'src="http' not in html
     assert '"reactId": "a"' in html
     assert '["Count"]:::inputClass' in reactlog.format_graph_mermaid(trace)
+
+
+def test_format_reactlog_html_leaves_the_trace_unchanged(tmp_path: Path):
+    trace = load_reactlog_json(
+        [{"action": "define", "reactId": "a", "label": "Count", "type": "input"}]
+    )
+    before = json.dumps(trace, sort_keys=True)
+    html = format_reactlog_html(trace, "", video_path=str(tmp_path / "demo.mp4"))
+    assert json.dumps(trace, sort_keys=True) == before
+    assert '<source src="demo.mp4">' in html

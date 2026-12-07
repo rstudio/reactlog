@@ -2,7 +2,15 @@
 
 * `reactlog_show()`, `reactlog_render()`, and the live app shortcut open the shared Reactlog report. You can send someone the rendered HTML file and they can explore it offline.
 
-* Reports for large apps (200 or more reactive nodes) are easier to read. They open on the current activity instead of every node, hide nodes that have no dependencies and never ran, and fold nodes that share a name prefix, such as `input$viz_xvar` and `output$viz_plot`, into a group you can click to expand. The "All nodes" choice and the unused-nodes button next to the node count bring everything back.
+* Reports for large apps (200 or more reactive nodes) are easier to read. They hide nodes that have no dependencies and never ran, and fold nodes that share a name prefix, such as `input$viz_xvar` and `output$viz_plot`, into a group you can click to expand. The "All nodes" choice and the unused-nodes button next to the node count bring everything back.
+
+* The report graph is laid out with dagre. Connected nodes flow left to right, separate parts of the graph are packed side by side instead of stacked, and edges curve around nodes. Showing every node of a large app now gives a compact graph instead of an unreadable grid. A node with many inputs or outputs shows them as a grid a few columns wide, so the graph uses a wide screen instead of growing tall.
+
+* The report opens in a new "Auto highlight" view. It keeps every node on screen and highlights the node that is being invalidated or calculated at the current step. Other nodes are dimmed but keep their state colour. "All nodes" and "Current activity" are still in the same menu.
+
+* `reactlog_render(source_file=)` accepts several files and directories, and adds files that the log names when they exist on this computer. The App code tab groups files by folder and jumps to a node's code. When the log has no line numbers, the report finds the node's code by its label. `reactlog_record()` now runs the app with `options(keep.source = TRUE)` and includes every `.R` file of an app that has no `app.R`.
+
+* New keyboard shortcuts in the report: `/` or Cmd/Ctrl+K moves to the search box. Esc clears the search, and with no search it clears the selection. The header shows the name of the current step.
 
 * The report legend groups states, links, and timeline symbols in a table. User marks, errors, and isolated links appear when the loaded log contains them.
 

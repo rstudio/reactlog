@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { inferNodeGroups, replayGraph, traceForReplay } from "./replay";
+import { layoutGraph } from "./layout";
+import { inferNodeGroups, sourceLocator, replayGraph, traceForReplay } from "./replay";
 
 test("replays a dependency switch and can seek backward without changing the trace", () => {
   const trace = {
@@ -55,4 +56,41 @@ test("groups module-less nodes by the feature prefix in their names", () => {
   ];
   const groups = inferNodeGroups(nodes, [{ from: "a", to: "e" }, { from: "f", to: "d" }]);
   assert.deepEqual(Object.fromEntries(groups), { a: "viz", b: "viz", c: "viz", d: "viz", e: "viz" });
+});
+
+test("ranks connected nodes left to right and packs the rest beside them", () => {
+  const ids = ["a", "b", "c", ...Array.from({ length: 40 }, (_, i) => `lone${i}`)];
+  const layout = layoutGraph(ids, [{ from: "a", to: "b" }, { from: "b", to: "c" }], { width: 280, height: 64 });
+  const at = (id: string) => layout.positions.get(id)!;
+  assert.ok(at("a").x < at("b").x && at("b").x < at("c").x);
+  assert.equal(at("a").y, at("c").y);
+  assert.equal(layout.positions.size, ids.length);
+  assert.equal(new Set([...layout.positions.values()].map(p => `${p.x},${p.y}`)).size, ids.length);
+  assert.ok(layout.width / layout.height > 0.5 && layout.width / layout.height < 4);
+  assert.equal(layout.routes.size, 2);
+});
+
+test("finds a node's code from its label when the log has no line numbers", () => {
+  const locate = sourceLocator({
+    "a/server.R": "output$plot <- renderPlot({\n  hist(x())\n})\n.total <- reactive({\n  rows <- input$rows\n  sum(rows)\n})\n",
+    "b/tools.R": "observeEvent(input$go, {\n  run()\n})\nobserveEvent(input[[id]], {})\nobserveEvent(input[[id]], {})\n",
+  });
+  assert.deepEqual(locate("output$plot"), { file: "a/server.R", line: 1 });
+  assert.deepEqual(locate("reactive({\n    rows <- input$rows\n    sum(rows)\n})"), { file: "a/server.R", line: 4 });
+  assert.deepEqual(locate("observeEvent(input$go)"), { file: "b/tools.R", line: 1 });
+  assert.equal(locate("observeEvent(input[[id]])"), null);
+  assert.equal(locate("output$missing"), null);
+});
+
+test("lays many inputs of one node out as a grid, not one tall column", () => {
+  const ids = ["sum", ...Array.from({ length: 30 }, (_, i) => "in" + i)];
+  const edges = ids.slice(1).map(from => ({ from, to: "sum" }));
+  const layout = layoutGraph(ids, edges, { width: 200, height: 40 });
+  const columns = new Set(ids.slice(1).map(id => layout.positions.get(id)!.x));
+  assert.ok(columns.size > 1 && columns.size <= 6);
+  assert.ok(layout.width > layout.height);
+  assert.ok([...columns].every(x => x < layout.positions.get("sum")!.x));
+  const spots = new Set(ids.map(id => { const p = layout.positions.get(id)!; return p.x + "," + p.y; }));
+  assert.equal(spots.size, ids.length);
+  assert.equal(layout.routes.size, edges.length);
 });
