@@ -72,3 +72,24 @@ test_that("reactlog_show opens a self-contained report filtered to the session",
   expect_false(grepl("</script>", data, fixed = TRUE))
   expect_false(grepl("<script src=", html, fixed = TRUE))
 })
+
+test_that("reactlog_render embeds several source files and directories", {
+  app <- tempfile("app")
+  dir.create(file.path(app, "tools"), recursive = TRUE)
+  on.exit(unlink(app, recursive = TRUE))
+  writeLines("x <- 1", file.path(app, "server.R"))
+  writeLines("y <- 2", file.path(app, "tools", "plot.R"))
+  writeLines("not code", file.path(app, "notes.txt"))
+  extra <- tempfile(fileext = ".R")
+  writeLines("z <- 3", extra)
+
+  sources <- read_sources(c(pkg = app, extra))
+  expect_equal(names(sources), c("pkg/server.R", "pkg/tools/plot.R", basename(extra)))
+  expect_equal(sources[["pkg/tools/plot.R"]], "y <- 2")
+
+  log <- list(list(action = "createContext", ctxId = "ctx1", srcfile = extra, session = NULL))
+  attr(log, "version") <- "1"
+  html <- paste(readLines(reactlog_render(log, source_file = app)), collapse = "\n")
+  expect_match(html, paste0(basename(app), "/tools/plot.R"), fixed = TRUE)
+  expect_match(html, "z \\u003c- 3", fixed = TRUE)
+})

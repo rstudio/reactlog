@@ -25,8 +25,12 @@ Defaults to all sessions.}
 \item{time}{A boolean that specifies whether or not to display the
 time that each reactive takes to calculate a result.}
 
-\item{source_file}{Optional path to the app's R source file. The report
-includes its contents in the App code tab. Set the \code{reactlog.source_file}
+\item{source_file}{Optional paths to the app's R source files. A path can
+be a file or a directory; a directory adds every \code{.R} file in it. Name a
+directory to choose the folder name shown in the report, for example
+\code{c(radiant.data = system.file("app", package = "radiant.data"))}. The
+report shows these files in the App code tab. Files that the log names and
+that exist on this computer are added too. Set the \code{reactlog.source_file}
 option to show source in a local app's live report.}
 
 \item{video_file}{Optional WebM recording. Keep it next to the exported HTML.}

@@ -4,7 +4,7 @@
     "lint": "./bin/lint_file.sh",
     "fix": "./bin/clean_rlog_file.sh",
     "fix-all": "npm run fix -- srcts",
-    "lint-all": "npm run lint -- srcts",
+    "lint-all": "npm run lint -- srcts && eslint viewer",
     "typecheck": "tsc -p . && tsc -p tsconfig.test.json && tsc -p viewer",
     "test": "esbuild srcts/__tests__/graphReplay.test.ts --bundle --platform=node --log-level=warning --outfile=node_modules/.cache/reactlog-test/graphReplay.test.cjs && node node_modules/.cache/reactlog-test/graphReplay.test.cjs && esbuild viewer/replay.test.ts --bundle --platform=node --outfile=node_modules/.cache/reactlog-test/report.cjs && node node_modules/.cache/reactlog-test/report.cjs",
     "build": "npm run lint-all && npm run typecheck && npm test && npm run build-only && npm run build-report",
@@ -15,6 +15,7 @@
     "postinstall": "./bin/postinstall.sh",
     "lint-staged": "lint-staged",
     "git_add_compiled": "git add pkg-r/inst/reactlog/reactlogAsset/reactlog.js pkg-r/inst/reactlog/reactlogAsset/reactlog.js.map && git add",
+    "git_add_report": "eslint viewer && npm run typecheck && npm run build-report && git add pkg-r/inst/report pkg-py/src/reactlog/assets && git add",
     "build-report": "node bin/build-report.mjs"
   },
   "pre-commit": "lint-staged",
@@ -25,6 +26,7 @@
         "npm run fix --",
         "npm run git_add_compiled --"
       ],
+      "viewer/*.{ts,html,css}": "npm run git_add_report --",
       "pkg-r/R/*.R": "Rscript -e \"devtools::load_all('pkg-r'); devtools::lint('pkg-r', cache = FALSE) -> lints; if(length(lints) > 0) print(lints); testthat::expect_equal(length(lints), 0)\""
     }
   },
@@ -45,6 +47,7 @@
   "dependencies": {
     "cytoscape": "3.x",
     "cytoscape-dagre": "2.x",
+    "dagre": "0.8.x",
     "jquery": "3.x",
     "lodash": "4.x"
   },

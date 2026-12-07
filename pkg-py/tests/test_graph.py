@@ -296,7 +296,7 @@ def test_fit_large_graph(page: Page) -> None:
     assert bounds["zoom"] < 0.4
 
 
-def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None:
+def test_app_box_frames_modules_and_edges_avoid_nodes(page: Page) -> None:
     data = {
         "nodes": [
             {
@@ -392,7 +392,7 @@ def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None
 
     layout = page.evaluate("""() => {
         const appRect = document.querySelector('.app-box rect').getBoundingClientRect();
-        const modRects = Array.from(document.querySelectorAll('.module-box rect'))
+        const modRects = Array.from(document.querySelectorAll('.module-box > rect'))
             .map(el => el.getBoundingClientRect());
         const allCards = Array.from(document.querySelectorAll('.graph-node'))
             .map(el => ({id: el.dataset.id, role: el.dataset.role, box: el.querySelector('.node-card').getBoundingClientRect()}));
@@ -427,13 +427,15 @@ def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None
                 }
             }
         }
+        const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
         return {
-            appRight: appRect.right,
-            modLeftMin: Math.min(...modRects.map(r => r.left)),
+            framed: modRects.every(r => r.left > appRect.left && r.right < appRect.right && r.top > appRect.top && r.bottom < appRect.bottom),
+            apart: modRects.every((a, i) => modRects.every((b, j) => i === j || !overlaps(a, b))),
             intersections,
         };
     }""")
-    assert layout["appRight"] < layout["modLeftMin"]
+    assert layout["framed"]
+    assert layout["apart"]
     assert layout["intersections"] == []
 
 
@@ -450,7 +452,7 @@ def test_large_report_hides_unused_nodes_until_asked(page: Page) -> None:
         "events": [{"action": "idle", "time": 0}],
     }
     page.set_content(format_reactlog_html(data, ""))
-    expect(page.locator("#activity-select")).to_have_value("flush")
+    expect(page.locator("#activity-select")).to_have_value("highlight")
     expect(page.locator("#filter-node-count")).to_have_text("3 of 300 nodes")
     unused = page.locator("#btn-unused-nodes")
     expect(unused).to_have_text("297 unused hidden")
@@ -515,8 +517,16 @@ def test_large_report_collapses_groups_inferred_from_names(page: Page) -> None:
     expect(page.locator("#filter-node-count")).to_have_text("201 of 201 nodes")
     expect(page.locator(".graph-node")).to_have_count(51)
     expect(page.locator(".graph-edge")).to_have_count(1)
-    page.locator('.graph-node[data-id="module:tool0"]').click()
-    expect(page.locator(".graph-node")).to_have_count(54)
-    expect(page.locator(".module-box")).to_contain_text("Group tool0")
-    page.locator(".module-collapse-btn").click()
+    tile = page.locator('.graph-node[data-id="module:tool0"]')
+    tile.click()
     expect(page.locator(".graph-node")).to_have_count(51)
+    tile.locator(".module-toggle-icon").click()
+    expect(page.locator(".graph-node")).to_have_count(54)
+    expect(page.locator(".module-box")).to_contain_text("Module tool0")
+    page.locator(".module-box .module-toggle-icon").click()
+    expect(page.locator(".graph-node")).to_have_count(51)
+
+    page.locator('.graph-node[data-id="module:tool1"]').dblclick()
+    expect(page.locator("#search-input")).to_have_value("module:tool1")
+    expect(page.locator("#filter-node-count")).to_have_text("4 of 201 nodes")
+    expect(page.locator('.graph-node[data-id="out:tool1"]')).to_be_visible()
