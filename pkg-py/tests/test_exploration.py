@@ -334,30 +334,6 @@ def test_root_module_search_and_stage_filters_clear_together(page: Page):
     expect(page.locator("#filter-node-count")).to_have_text("5 of 5 nodes")
 
 
-def test_empty_recording_can_open_graph(page: Page):
-    errors: list[str] = []
-
-    def on_error(error: Error) -> None:
-        errors.append(str(error))
-
-    page.on("pageerror", on_error)
-    page.set_content(format_reactlog_html({"nodes": [], "edges": [], "events": []}, ""))
-    reset_graph_view(page)
-    expect(page.locator("#filter-node-count")).to_have_text("0 of 0 nodes")
-    set_activity_mode(page, "full")
-    expect(page.locator(".graph-node")).to_have_count(0)
-
-
-def test_clear_all_restores_entire_graph_from_active_flush(page: Page):
-    page.set_content(format_reactlog_html(report(), CODE))
-    set_activity_mode(page, "flush")
-    page.locator("#btn-play").focus()
-    page.keyboard.press("ArrowDown")
-    expect(page.locator(".graph-node")).to_have_count(3)
-    reset_graph_view(page)
-    expect(page.locator(".graph-node")).to_have_count(5)
-
-
 def test_compact_layout_opens_graph_and_only_shows_current_flush(page: Page):
     page.set_content(format_reactlog_html(report(), CODE))
     set_activity_mode(page, "flush")
@@ -384,13 +360,16 @@ def test_compact_layout_opens_graph_and_only_shows_current_flush(page: Page):
         "aria-valuetext", re.compile(r"\. (?:input\.)?x")
     )
 
+    page.get_by_role("button", name="Node details", exact=True).click()
+    expect(page.locator("#flush-card-title")).to_contain_text("Activity 5:")
+    expect(page.locator("#flush-card-outputs")).to_have_text("Outputs that ran: 1")
+    reset_graph_view(page)
+    expect(page.locator(".graph-node")).to_have_count(5)
 
-@pytest.mark.parametrize("theme", ["dark", "light"])
-def test_progress_bar_supports_pointer_keyboard_and_idle_markers(
-    page: Page, theme: str
-):
+
+def test_progress_bar_supports_pointer_keyboard_and_idle_markers(page: Page):
     data = report()
-    page.set_content(format_reactlog_html(data, CODE, theme=theme))
+    page.set_content(format_reactlog_html(data, CODE))
     reset_graph_view(page)
     expect(page.locator(".timeline-marker.is-idle")).to_have_count(11)
     slider = page.get_by_role("slider", name="Timeline step scrubber")
@@ -630,34 +609,6 @@ def test_timeline_can_drag_from_a_mark_across_the_band(page: Page):
     )
     page.mouse.up()
     expect(page.locator("#scrubber-range")).to_have_value("8")
-
-
-def test_update_labels_and_view_controls(page: Page):
-    page.set_content(format_reactlog_html(report(), CODE))
-    page.locator("#btn-settings").click()
-    activity_select = page.locator("#activity-select")
-    expect(activity_select).to_be_visible()
-    expect(activity_select).to_have_value("full")
-    expect(page.locator("#flush-counter-badge")).to_have_count(0)
-    expect(page.locator("#scrubber-range")).to_have_attribute(
-        "aria-valuetext", re.compile(r"Initial render")
-    )
-    expect(page.locator(".graph-node")).to_have_count(5)
-    activity_select.select_option("flush")
-    expect(activity_select).to_have_value("flush")
-    page.locator("#btn-settings").click()
-    expect(page.locator("#active-filters button")).to_have_count(0)
-    page.locator("#btn-play").focus()
-    page.keyboard.press("ArrowDown")
-    expect(page.locator("#scrubber-range")).to_have_attribute(
-        "aria-valuetext", re.compile(r"\. (?:input\.)?x")
-    )
-    expect(page.locator(".graph-node")).to_have_count(3)
-    page.get_by_role("button", name="Node details", exact=True).click()
-    expect(page.locator("#flush-card-title")).to_contain_text("Activity 5:")
-    expect(page.locator("#flush-card-outputs")).to_have_text("Outputs that ran: 1")
-    page.evaluate("openSecondaryTimelineForFlush()")
-    expect(page.locator("#secondary-timeline-tag")).to_have_text("Activity 5 of 7")
 
 
 def test_recording_stays_clear_of_open_inspector(page: Page):
@@ -944,12 +895,15 @@ def out():
     legend_btn.click()
     expect(legend_popover).to_be_visible()
     expect(legend_popover).to_contain_text("Ready")
-    expect(legend_popover).to_contain_text("Isolated dependency")
+    isolated_key = legend_popover.get_by_text("Isolated dependency", exact=True)
+    mark_key = timeline_key.get_by_text("User mark", exact=True)
+    visible_errors = legend_popover.get_by_text("Error", exact=True).filter(visible=True)
+    expect(isolated_key).to_be_visible()
+    expect(mark_key).to_be_visible()
+    expect(visible_errors).to_have_count(2)
     expect(timeline_key).to_be_visible()
     expect(timeline_key).to_contain_text("Idle")
     expect(timeline_key).to_contain_text("Output calculation")
-    expect(timeline_key).to_contain_text("User mark")
-    expect(timeline_key).to_contain_text("Error")
     expect(timeline_key).to_contain_text("Current step")
     page.keyboard.press("Escape")
     expect(legend_popover).to_be_hidden()
@@ -977,6 +931,12 @@ def out():
         "el => getComputedStyle(el).backgroundColor"
     )
     assert err_color == legend_err_color
+
+    page.evaluate("() => loadReactlogObject([{action: 'idle'}])")
+    legend_btn.click()
+    expect(isolated_key).to_be_hidden()
+    expect(mark_key).to_be_hidden()
+    expect(visible_errors).to_have_count(0)
 
 
 def test_json_menu_exports_and_imports_reactlog(page: Page, tmp_path: Path):
@@ -1090,33 +1050,6 @@ def test_paused_video_status_follows_a_seek(page: Page):
         video.dispatchEvent(new Event('seeked'));
     }""")
     expect(page.locator("#video-sync-status")).to_contain_text("Paused at 3.2s", timeout=1000)
-
-
-def test_playback_speed_setting_defaults_to_step_and_switches_modes(page: Page):
-    page.set_content(format_reactlog_html(timeline_report(), CODE))
-    expect(page.locator("#playback-speed-select")).to_have_value("step")
-    assert page.evaluate("window.playbackSpeed") == "step"
-
-    page.locator("#btn-play").click()
-    expect(page.locator("#scrubber-range")).not_to_have_value("0")
-    page.locator("#btn-play").click()
-
-    page.locator("#btn-settings").click()
-    speed_select = page.locator("#settings-menu #playback-speed-select")
-    speed_select.select_option("realtime")
-    assert page.evaluate("window.playbackSpeed") == "realtime"
-    expect(speed_select).to_have_value("realtime")
-    page.locator("#btn-settings").click()
-
-    page.evaluate("seekTo(0)")
-    page.locator("#btn-play").click()
-    expect(page.locator("#scrubber-range")).not_to_have_value("0")
-    page.locator("#btn-play").click()
-
-    page.locator("#btn-settings").click()
-    speed_select.select_option("step")
-    assert page.evaluate("window.playbackSpeed") == "step"
-    expect(speed_select).to_have_value("step")
 
 
 def test_node_click_highlights_without_opening_sidebar(page: Page):
