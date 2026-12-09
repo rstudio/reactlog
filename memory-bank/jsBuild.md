@@ -48,6 +48,7 @@ blank lines.
 
 ## npm scripts
 
+- `build-report`: builds the standalone report from `viewer/` into the installed Python assets.
 - `build-only`: `esbuild srcts/index.ts --bundle --minify --sourcemap
   --target=es2021 --outfile=inst/reactlog/reactlogAsset/reactlog.js`. Takes
   well under a second. esbuild strips types without checking them.
@@ -59,7 +60,7 @@ blank lines.
   (`node:test` still reports and sets the exit code). Not `node --test`:
   newer Node treats its arguments as globs, which skip `node_modules/`.
   See "Tests" below.
-- `build`: `lint-all`, then `typecheck`, then `test`, then `build-only`. `lint-all` runs
+- `build`: `lint-all`, then `typecheck`, then `test`, then `build-only` and `build-report`. `lint-all` runs
   `bin/lint_file.sh` on the `srcts` folder.
 - `watch`: `lint-all` once, then `build-only -- --watch`. No type check while
   watching; run `npm run typecheck` (or an editor) for that.

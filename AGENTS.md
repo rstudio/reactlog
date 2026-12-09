@@ -8,6 +8,8 @@ The R package in `pkg-r/` visualizes Shiny's reactive dependency graph. A small 
 
 The built bundle `pkg-r/inst/reactlog/reactlogAsset/reactlog.js` (and its `.map`) **is committed**. CRAN and `R-CMD-check` never run Node. If you change anything in `srcts/`, rebuild and commit the bundle with your change.
 
+The standalone report lives in `viewer/`. Its template, CSS and compiled JavaScript ship in `pkg-py/src/reactlog/assets/`. Run `npm run build-report` after editing the report template, CSS, or TypeScript. The Python package renders saved traces. Shiny owns recording, CLI commands and session integration.
+
 ## Commands
 
 JavaScript (npm; Node 22 works):

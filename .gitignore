@@ -58,3 +58,9 @@ _ignore
 /.agents/skills/*
 !/.agents/skills/memory-bank/
 .playwright-mcp/
+
+# Python package development
+.venv/
+__pycache__/
+.pytest_cache/
+pkg-py/dist/
