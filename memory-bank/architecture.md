@@ -5,12 +5,14 @@ description: "How reactlog fits together: Shiny's recorded log, the R functions 
 
 # Architecture
 
-`reactlog` has two halves:
+R package paths below are relative to `pkg-r/`. JavaScript source paths are relative to the repository root.
+
+The R viewer has two parts:
 
 - **R package** (`R/`): small. It takes the log that Shiny records while `options(shiny.reactlog = TRUE)` is set, turns it into JSON, and injects it into an HTML page.
 - **JavaScript app** (`srcts/`): most of the code. A TypeScript single page app, bundled with esbuild, that replays the log step by step and draws the reactive graph with cytoscape + dagre.
 
-The built bundle `inst/reactlog/reactlogAsset/reactlog.js` (and its `.map`) is committed. CRAN and `R-CMD-check` never run Node; the shared `routine` CI job runs `npm ci` + `npm run build` and commits any bundle changes back to the PR.
+The built bundle `inst/reactlog/reactlogAsset/reactlog.js` (and its `.map`) is committed. CRAN and `R-CMD-check` never run Node. The shared routine CI job rebuilds the bundle.
 
 ## R side
 

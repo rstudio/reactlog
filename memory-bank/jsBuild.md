@@ -5,6 +5,8 @@ description: "The npm/esbuild/TypeScript toolchain that turns srcts/ into the co
 
 # JavaScript build
 
+R package paths in this guide are relative to `pkg-r/`. Run npm and Git commands from the repository root.
+
 The viewer is written in TypeScript under `srcts/`. esbuild bundles it into one
 minified file plus a source map in `inst/reactlog/reactlogAsset/`, and `tsc`
 checks the types. Both output files are committed, because installing the R

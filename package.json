@@ -8,19 +8,19 @@
     "typecheck": "tsc -p . && tsc -p tsconfig.test.json",
     "test": "esbuild srcts/__tests__/graphReplay.test.ts --bundle --platform=node --log-level=warning --outfile=node_modules/.cache/reactlog-test/graphReplay.test.cjs && node node_modules/.cache/reactlog-test/graphReplay.test.cjs",
     "build": "npm run lint-all && npm run typecheck && npm test && npm run build-only",
-    "build-only": "esbuild srcts/index.ts --bundle --minify --sourcemap --target=es2021 --outfile=inst/reactlog/reactlogAsset/reactlog.js",
+    "build-only": "esbuild srcts/index.ts --bundle --minify --sourcemap --target=es2021 --outfile=pkg-r/inst/reactlog/reactlogAsset/reactlog.js",
     "check-shiny-target": "node bin/check_shiny_target.js",
     "watch": "npm run lint-all && npm run build-only -- --watch",
     "update-license": "node ./bin/update-license.js > LICENSE.note",
     "postinstall": "./bin/postinstall.sh",
     "lint-staged": "lint-staged",
-    "git_add_compiled": "git add inst/reactlog/reactlogAsset/reactlog.js inst/reactlog/reactlogAsset/reactlog.js.map && git add"
+    "git_add_compiled": "git add pkg-r/inst/reactlog/reactlogAsset/reactlog.js pkg-r/inst/reactlog/reactlogAsset/reactlog.js.map && git add"
   },
   "pre-commit": "lint-staged",
   "lint-staged": {
     "concurrent": false,
     "linters": {
-      "R/*.R": "Rscript -e \"devtools::load_all(); devtools::lint(cache = FALSE) -> lints; if(length(lints) > 0) print(lints); testthat::expect_equal(length(lints), 0)\"",
+      "pkg-r/R/*.R": "Rscript -e \"devtools::load_all('pkg-r'); devtools::lint('pkg-r', cache = FALSE) -> lints; if(length(lints) > 0) print(lints); testthat::expect_equal(length(lints), 0)\"",
       "srcts/**/*.ts": [
         "npm run fix --",
         "npm run git_add_compiled --"
