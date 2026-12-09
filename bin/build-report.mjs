@@ -6,6 +6,8 @@ const bundle = await build({
   bundle: true,
   format: "iife",
   globalName: "ReactlogViewer",
+  // Inline event handlers share the bundle's public exports.
+  footer: { js: 'if (typeof window !== "undefined") Object.assign(window, ReactlogViewer);' },
   target: "es2022",
   charset: "utf8",
   write: false,
