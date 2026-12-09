@@ -402,6 +402,7 @@ def test_progress_bar_supports_pointer_keyboard_and_idle_markers(
         "els => els.map(el => el.getBoundingClientRect().bottom)"
     )
     assert all(bottom <= box["y"] + box["height"] for bottom in marker_bounds)
+    slider.fill("0")
     slider.focus()
     page.keyboard.press("ArrowRight")
     expect(slider).to_have_value("1")
@@ -600,6 +601,7 @@ def test_timeline_marks_are_inside_band_and_click_to_seek(page: Page):
 def test_timeline_navigates_user_marks_and_outer_calculations(page: Page):
     page.set_content(format_reactlog_html(timeline_report(), CODE))
     reset_graph_view(page)
+    page.locator("#scrubber-range").fill("0")
     page.locator("#btn-play").focus()
     page.keyboard.press("Alt+ArrowRight")
     expect(page.locator("#scrubber-range")).to_have_value("4")

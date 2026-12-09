@@ -9471,11 +9471,18 @@ var ReactlogViewer = (() => {
     renderEventList();
   }
   var replayTrace;
+  var nodeDefinitionSteps = /* @__PURE__ */ new Map();
   function init() {
     if (Array.isArray(reactlogData) || reactlogData && (!reactlogData.nodes || !reactlogData.events)) {
       reactlogData = normalizeReactlogData(reactlogData);
     }
     replayTrace = traceForReplay(reactlogData);
+    nodeDefinitionSteps.clear();
+    replayTrace.log.forEach(({ action, reactId }, step) => {
+      if (action === "define" && reactId && !nodeDefinitionSteps.has(reactId)) {
+        nodeDefinitionSteps.set(reactId, step);
+      }
+    });
     initTheme();
     const large = isLargeGraph();
     autoCollapsedGroups.clear();
@@ -9500,24 +9507,22 @@ var ReactlogViewer = (() => {
     const events = reactlogData.events || reactlogData.log || [];
     const scrubber = document.getElementById("scrubber-range");
     scrubber.max = Math.max(0, events.length - 1);
-    scrubber.value = 0;
     showSourceFile(reactlogData.entry_file || Object.keys(reactlogData.sources || {})[0]);
     document.getElementById("source-tab").hidden = !rawAppSource && !Object.keys(reactlogData.sources || {}).length;
-    renderEventList();
-    renderGraph();
     initTraceTimeline();
     const availableKeys = new Set(timelineStops.map(({ kind }) => kind));
     if (reactlogData.edges?.some((edge) => edge.isolated)) availableKeys.add("isolated");
     document.querySelectorAll("[data-trace-key]").forEach((key) => {
       key.hidden = !availableKeys.has(key.dataset.traceKey ?? "");
     });
-    seekTo(0);
-    updateFlushUI();
-    fitGraph();
+    const lastMark = timelineStops.filter(({ kind }) => kind === "mark").at(-1);
+    const firstIdle = timelineStops.find(({ kind }) => kind === "idle");
+    currentViewMode = "highlight";
     toggleInspector(false);
-    setViewMode("highlight");
+    seekTo(lastMark?.step ?? firstIdle?.step ?? 0);
+    fitGraph();
   }
-  var reactiveStateColors = { ready: "var(--state-ready)", calculating: "var(--state-calculating)", invalidating: "var(--state-invalidating)", invalidated: "var(--state-invalidated)", frozen: "var(--state-frozen)", error: "var(--state-error)" };
+  var reactiveStateColors = { ghost: "var(--state-ghost)", ready: "var(--state-ready)", calculating: "var(--state-calculating)", invalidating: "var(--state-invalidating)", invalidated: "var(--state-invalidated)", frozen: "var(--state-frozen)", error: "var(--state-error)" };
   function isErrorEvent(ev) {
     return ev && (typeof ev.error === "string" || (ev.action || ev.event) === "outputError");
   }
@@ -10172,9 +10177,12 @@ var ReactlogViewer = (() => {
     const group = nodeGroup(node);
     return group && isCollapsed(group) ? `module:${group}` : node.id;
   }
+  var hoverHighlightFrame = 0;
   function renderGraph() {
     const svg = document.getElementById("graph-content");
     if (!svg) return;
+    cancelAnimationFrame(hoverHighlightFrame);
+    svg.classList.remove("has-hover-highlight");
     svg.innerHTML = "";
     const isLight = getActiveTheme() === "light";
     const visibleNodes = [];
@@ -10416,14 +10424,16 @@ var ReactlogViewer = (() => {
       g.setAttribute("class", "graph-node" + (isSelected ? " is-selected" : "") + (isConnected ? " is-connected" : "") + (isHighlighted ? " is-highlighted" : "") + (isActive ? " is-active" : "") + (isExecuted ? " is-executed" : "") + (isDimmed ? " is-dimmed" : "") + (isInvalidated ? " is-invalidated" : "") + (isClientData ? " is-clientdata" : ""));
       g.setAttribute("data-id", String(n.id));
       g.setAttribute("data-role", String(n.role));
-      const state = replay.states.get(n.id) || "ready";
+      const definedAt = nodeDefinitionSteps.get(n.id);
+      const isGhost = definedAt !== void 0 && currentStep < definedAt;
+      const state = isGhost ? "ghost" : replay.states.get(n.id) || "ready";
       g.setAttribute("data-state", String(state));
       g.setAttribute("aria-pressed", String(isSelected));
       g.style.setProperty("--node-selection-stroke", isLight ? "#0f172a" : "#ffffff");
       g.setAttribute("data-active", String(isActive ? "true" : "false"));
       g.setAttribute("tabindex", "0");
       g.setAttribute("role", "button");
-      g.setAttribute("aria-label", `${kind.label} ${nodeDisplayName(n)}, ${state}, line ${n.line || "unknown"}`);
+      g.setAttribute("aria-label", `${kind.label} ${nodeDisplayName(n)}${isGhost ? "" : ", " + state}, line ${n.line || "unknown"}`);
       g.onclick = (e) => {
         e.stopPropagation();
         if (n.type === "module") {
@@ -10499,7 +10509,7 @@ var ReactlogViewer = (() => {
       text.setAttribute("font-weight", "700");
       text.innerHTML = graphNodeLabel(n);
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      title.textContent = `${nodeDisplayName(n)} · ${state}${n.line ? " · line " + n.line : ""}`;
+      title.textContent = `${nodeDisplayName(n)}${isGhost ? "" : " · " + state}${n.line ? " · line " + n.line : ""}`;
       const duration = replay.calculationTimes.get(n.id);
       const showDuration = duration !== void 0 && document.documentElement.dataset.calculationTime !== "false";
       const timing = showDuration ? ` · ${formatDuration(duration)}` : "";
@@ -10513,7 +10523,8 @@ var ReactlogViewer = (() => {
       subText.setAttribute("font-size", "12px");
       const totalModNodes = n.module ? totalNodesByModule.get(n.module) || n.members.length : n.members ? n.members.length : 0;
       const modCountText = n.members && n.members.length < totalModNodes ? `${n.members.length}/${totalModNodes} nodes` : `${n.members ? n.members.length : 0} node${n.members && n.members.length === 1 ? "" : "s"}`;
-      subText.textContent = n.type === "module" ? modCountText : `${kind.label} · ${state}${timing}`;
+      const stateText = isGhost ? "" : ` · ${state}${timing}`;
+      subText.textContent = n.type === "module" ? modCountText : kind.label + stateText;
       g.appendChild(subText);
       if (n.type === "module") {
         title.textContent = `Module ${n.module}. Double-click to filter to it.`;
@@ -10566,26 +10577,20 @@ var ReactlogViewer = (() => {
     });
   }
   function highlightDependencies(nodeId) {
-    if (focusedNodeId || document.querySelector(".graph-node.is-highlighted")) return;
-    document.querySelectorAll(".graph-edge").forEach((edge) => {
-      const from = edge.getAttribute("data-from");
-      const to = edge.getAttribute("data-to");
-      if (from === nodeId || to === nodeId) {
-        edge.style.opacity = "1";
-        edge.style.stroke = "var(--accent)";
-        edge.style.strokeWidth = "2.5px";
-      } else {
-        edge.style.opacity = "0.15";
+    cancelAnimationFrame(hoverHighlightFrame);
+    hoverHighlightFrame = requestAnimationFrame(() => {
+      const graph = document.getElementById("graph-content");
+      if (!graph || focusedNodeId || graph.querySelector(".graph-node.is-highlighted")) return;
+      graph.querySelectorAll(".is-hover-connected").forEach((edge) => edge.classList.remove("is-hover-connected"));
+      if (nodeId !== null) {
+        const id = CSS.escape(nodeId);
+        graph.querySelectorAll(`.graph-edge[data-from="${id}"], .graph-edge[data-to="${id}"]`).forEach((edge) => edge.classList.add("is-hover-connected"));
       }
+      graph.classList.toggle("has-hover-highlight", nodeId !== null);
     });
   }
   function resetHighlight() {
-    if (focusedNodeId) return;
-    document.querySelectorAll(".graph-edge").forEach((edge) => {
-      edge.style.removeProperty("opacity");
-      edge.style.removeProperty("stroke");
-      edge.style.removeProperty("stroke-width");
-    });
+    highlightDependencies(null);
   }
   function seekTo(step, fromVideo = false, mediaTime = null) {
     const events = reactlogData.events || reactlogData.log || [];
@@ -11060,6 +11065,7 @@ var ReactlogViewer = (() => {
     const buttons = Array.from(results.querySelectorAll("button"));
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       if (!input.value && !searchQuery) {
         const open = !results.hidden;
         if (open) input.focus();
@@ -11083,7 +11089,7 @@ var ReactlogViewer = (() => {
     }
   }
   function setupPanZoom() {
-    const svg = document.getElementById("reactlog-svg");
+    const svg = document.querySelector("#reactlog-svg");
     if (!svg) return;
     if (svg.dataset.panZoomBound) return;
     svg.dataset.panZoomBound = "true";
@@ -11092,14 +11098,27 @@ var ReactlogViewer = (() => {
       isPanning = true;
       startPan = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
     });
-    svg.addEventListener("mousemove", (e) => {
-      document.querySelectorAll(".module-box").forEach((box) => {
-        const r = box.firstElementChild.getBoundingClientRect();
-        box.classList.toggle("is-hovered", e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+    let moduleHoverFrame = 0;
+    let hoveredModule;
+    function setHoveredModule(box) {
+      if (hoveredModule === box) return;
+      hoveredModule?.classList.remove("is-hovered");
+      box?.classList.add("is-hovered");
+      hoveredModule = box;
+    }
+    svg.addEventListener("mousemove", ({ clientX, clientY }) => {
+      cancelAnimationFrame(moduleHoverFrame);
+      moduleHoverFrame = requestAnimationFrame(() => {
+        const box = Array.from(svg.querySelectorAll(".module-box")).find((module) => {
+          const rect = module.firstElementChild.getBoundingClientRect();
+          return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+        });
+        setHoveredModule(box);
       });
     });
     svg.addEventListener("mouseleave", () => {
-      document.querySelectorAll(".module-box.is-hovered").forEach((box) => box.classList.remove("is-hovered"));
+      cancelAnimationFrame(moduleHoverFrame);
+      setHoveredModule();
     });
     window.addEventListener("mousemove", (e) => {
       if (!isPanning) return;

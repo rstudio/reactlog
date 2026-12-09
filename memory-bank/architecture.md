@@ -19,7 +19,7 @@ The report UI lives in `viewer/`. Both packages embed the same HTML, CSS and Jav
 
 Small graphs take none of these paths.
 
-Every report opens in the "Auto highlight" view (`setViewMode('highlight')`). `autoHighlightNode()` returns the first node that started invalidating or calculating in the current burst and holds it until that node's `invalidateEnd` or `exit`. `renderGraph()` dims the other nodes; they keep their state colour. Browser tests for both live in `pkg-py/tests/test_graph.py`.
+Every report opens in "Auto highlight" at the last user mark, the first idle point if there are no marks, or step zero if there are neither. `autoHighlightNode()` returns the first node that started invalidating or calculating in the current burst and holds it until that node's `invalidateEnd` or `exit`. `renderGraph()` dims the other nodes and keeps their state colour. Node and module hover updates run once per animation frame. Browser tests live in `pkg-py/tests/test_graph.py`.
 
 ### Graph layout in the report viewer
 
@@ -29,7 +29,7 @@ Every report opens in the "Auto highlight" view (`setViewMode('highlight')`). `a
 - Inside one part, end nodes that share the same neighbours (for example 30 inputs read by one reactive) become a "fan": a grid a few columns wide that dagre sees as one node. This keeps the graph wide instead of tall. An edge from an inner column of a fan runs along the gap under its row.
 - `layoutBoxes()` handles module and group boxes in two levels: each box is laid out on its own, then the boxes are laid out with the unboxed nodes as large nodes. Dagre's own compound mode is not used because it throws on real logs (tried with dagre 0.8.5 and `@dagrejs/dagre` 3.1.4).
 - An edge that crosses a box border follows dagre's route between the boxes, then runs along a free lane at the top or bottom of the box and drops into the gap beside its node. This keeps it off other nodes.
-- `renderGraph()` gets the layout through `cachedLayout()`, because every timeline step redraws the same graph. `edgePath()` turns a route into a curve.
+- `renderGraph()` gets the layout through `cachedLayout()`. Nodes with a later `define` event keep their layout positions and appear white without a state label until that step. `edgePath()` turns a route into a curve.
 - Collapsed tiles are unboxed nodes. The App box is a frame around the whole graph, so module boxes sit inside it.
 
 ### App code in the report viewer

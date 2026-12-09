@@ -1,4 +1,5 @@
     :root {
+      --state-ghost: #ffffff;
       --state-ready: #a3c586;
       --state-calculating: #fcbf49;
       --state-invalidating: #969696;
@@ -253,6 +254,8 @@
     .graph-node.is-highlighted .node-card { stroke: var(--accent) !important; stroke-width: 3px !important; }
     .graph-edge.is-dimmed { opacity: 0.15 !important; stroke: var(--text-muted) !important; stroke-width: 1.8px !important; filter: grayscale(1); animation: none; }
     .graph-edge.is-connected { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.5px !important; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 55%, transparent)); }
+    .has-hover-highlight .graph-edge:not(.is-hover-connected) { opacity: 0.15; }
+    .graph-edge.is-hover-connected { opacity: 1; stroke: var(--accent); stroke-width: 2.5px; }
     .graph-node.is-connected .node-card { stroke: color-mix(in srgb, var(--accent) 70%, var(--border-strong)) !important; stroke-width: 2.2px !important; }
     #btn-clear-selection[hidden], #btn-inspect-selection[hidden] { display: none; }
     #btn-toggle-inspector-bottom.has-selection { border-color: var(--accent); color: var(--accent); position: relative; }
