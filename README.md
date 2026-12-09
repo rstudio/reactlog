@@ -2,4 +2,7 @@
 
 Reactlog shows how a Shiny application's reactive dependencies change as it runs.
 
-See the [R package](pkg-r/) for installation and usage, or [try the demo](https://rstudio.github.io/reactlog/demo/reactlog.html).
+* The [R package](pkg-r/) opens the reactive graph from a running Shiny app. [Try the demo](https://rstudio.github.io/reactlog/demo/reactlog.html).
+* The [Python package](pkg-py/) turns a saved R or Python trace into an interactive HTML report.
+
+The R viewer lives in `srcts/`. The standalone report viewer lives in `viewer/`. Run `npm ci` and `npm run build` at the repository root to rebuild and test both bundles.

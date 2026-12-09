@@ -41,7 +41,7 @@ Key files:
   `workflow_dispatch` in [rstudio/reactlog#99](https://github.com/rstudio/reactlog/issues/99)
   so that [rstudio/shinycoreci](https://github.com/rstudio/shinycoreci) can start runs remotely.
 
-All three jobs use `pkg-r` as the R working directory. The routine job runs npm at the repository root.
+All three jobs use `pkg-r` as the R working directory. The routine job runs npm at the repository root. The standalone report workflow also checks both committed bundles and tests the installed Python wheel in Chromium.
 
 ## `website` job (`website.yaml`)
 
