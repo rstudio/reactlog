@@ -268,7 +268,6 @@ function filterLineageForNode(nodeId: any) {
   if (node && changedNodeIds && !changedNodeIds.has(node.id)) changedNodesOnly = false;
   activeRoles = new Set(['source', 'conductor', 'observer', 'effect', 'output']);
   selectNode(nodeId);
-  refreshExploration();
   fitGraph();
 }
 
@@ -1133,10 +1132,7 @@ function selectFlush(flushIndex: any) {
   if (!targetBurst) return;
   const targetStep = targetBurst.inputs && targetBurst.inputs[0] ? targetBurst.inputs[0].step : targetBurst.startStep;
   seekTo(targetStep);
-  if (currentViewMode === 'flush') {
-    renderGraph();
-    fitGraph();
-  }
+  if (currentViewMode === 'flush') fitGraph();
 }
 
 function isIdleEvent(ev: any) {
@@ -1354,7 +1350,6 @@ function getScopedNodes(step = currentStep) {
 
 function refreshExploration() {
   renderGraph();
-  renderEventList();
 }
 
 function updateFilterState(nodes: any) {
@@ -2320,6 +2315,7 @@ function renderGraph() {
       rect.setAttribute('stroke-dasharray', '5 4');
       rect.onclick = (e: any) => e.stopPropagation();
       box.appendChild(rect);
+      svg.appendChild(box);
 
       if (name) {
         const headerBtn = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -2342,7 +2338,6 @@ function renderGraph() {
         headerBtn.appendChild(label);
 
         box.appendChild(headerBtn);
-        svg.appendChild(box);
         const textWidth = (label.getComputedTextLength && label.getComputedTextLength()) || (name.length * 8 + 190);
         const iconX = left + 14 + textWidth + 6;
         const iconY = bandTop - 19;
@@ -2365,8 +2360,6 @@ function renderGraph() {
         hitRect.setAttribute('fill', 'transparent');
         hitRect.setAttribute('class', 'module-header-hit');
         headerBtn.insertBefore(hitRect, label);
-
-        box.appendChild(headerBtn);
       } else {
         const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         label.setAttribute('x', String(left + 14));
@@ -2376,7 +2369,6 @@ function renderGraph() {
         label.textContent = escapeHTML(`App · ${countText}`);
         box.appendChild(label);
       }
-      svg.appendChild(box);
     }
   }
 
@@ -3808,128 +3800,7 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 
-const reactlogExports = {
-  getActiveTheme,
-  updateThemeButton,
-  toggleTheme,
-  initTheme,
-  buildGraphIndices,
-  getUpstreamNodes,
-  getDownstreamNodes,
-  getActiveLineageSet,
-  syncSearchClearButton,
-  filterLineageForNode,
-  filterItems,
-  cleanName,
-  friendlyNodeName,
-  formatHumanValue,
-  waveToBurst,
-  buildActionWaves,
-  getCurrentStepTime,
-  initTraceTimeline,
-  openSecondaryTimelineForFlush,
-  openSecondaryTimelineForNode,
-  toggleSecondaryTimelineForFlush,
-  closeSecondaryTimeline,
-  renderSecondaryTimeline,
-  updateTraceTimelineScrubber,
-  nextAction,
-  prevAction,
-  getCurrentFlushIndex,
-  getActiveFlushNodeIds,
-  selectFlush,
-  isIdleEvent,
-  seekTimelineStop,
-  prevFlush,
-  nextFlush,
-  setViewMode,
-  setPlaybackSpeed,
-  filterFlushStage,
-  toggleCollapseAllModules,
-  nodeRoleKey,
-  isClientDataNode,
-  syncRoleFilterButtons,
-  toggleRoleFilter,
-  findChangedNodes,
-  toggleChangedNodes,
-  setClientDataVisibility,
-  toggleClientData,
-  toggleUnusedNodes,
-  updateFlushUI,
-  getScopedNodes,
-  refreshExploration,
-  updateFilterState,
-  init,
-  isErrorEvent,
-  reactiveEventState,
-  graphStateAtStep,
-  nodeKind,
-  toggleInspector,
-  closeSidebarAndClearSelection,
-  toggleSettingsMenu,
-  showSidebarPanel,
-  toggleRecording,
-  escapeHTML,
-  formatTime,
-  nodeDisplayName,
-  formatEventDetails,
-  nodeLabelHTML,
-  graphNodeLabel,
-  renderEventList,
-  explainWhyNodeRan,
-  renderInspector,
-  highlightedSourceLines,
-  sourceLineHTML,
-  nodeSource,
-  showSourceFile,
-  renderInlineSource,
-  toggleSourceDrawer,
-  selectNode,
-  clearNodeSelection,
-  toggleModule,
-  renderPlotPreview,
-  getNodeExecutionCounts,
-  toggleShortcutsModal,
-  getNodeShapePath,
-  renderGraph,
-  highlightDependencies,
-  resetHighlight,
-  seekTo,
-  updateActionToast,
-  setupVideoSync,
-  updateSourceHighlight,
-  togglePlay,
-  stepForward,
-  stepBack,
-  resetTimeline,
-  nodeSearchScore,
-  closeSearchChoices,
-  toggleSearchChoices,
-  clearSearchFilter,
-  handleSearch,
-  resetGraphView,
-  handleSearchKey,
-  setupPanZoom,
-  applyZoom,
-  zoomAt,
-  zoomIn,
-  zoomOut,
-  resetZoom,
-  fitGraph,
-  isFullscreen,
-  updateFullscreenButton,
-  toggleFullscreen,
-  normalizeReactlogData,
-  loadReactlogObject,
-  importReactlogJson,
-  exportReactlogJson,
-  handleReactlogFileUpload,
-  positionAnchoredPopover,
-  setupAnchoredPopover
-};
-
 if (typeof window !== "undefined") {
-  Object.assign(window, reactlogExports);
   Object.defineProperties(window, {
     zoomLevel: { get: () => zoomLevel, configurable: true },
     panOffset: { get: () => panOffset, configurable: true },
