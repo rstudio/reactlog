@@ -509,7 +509,6 @@ var ReactlogViewer = (() => {
     if (node && changedNodeIds && !changedNodeIds.has(node.id)) changedNodesOnly = false;
     activeRoles = /* @__PURE__ */ new Set(["source", "conductor", "observer", "effect", "output"]);
     selectNode(nodeId);
-    refreshExploration();
     fitGraph();
   }
   function filterItems(arr, predicate) {
@@ -1317,10 +1316,7 @@ var ReactlogViewer = (() => {
     if (!targetBurst) return;
     const targetStep = targetBurst.inputs && targetBurst.inputs[0] ? targetBurst.inputs[0].step : targetBurst.startStep;
     seekTo(targetStep);
-    if (currentViewMode === "flush") {
-      renderGraph();
-      fitGraph();
-    }
+    if (currentViewMode === "flush") fitGraph();
   }
   function isIdleEvent(ev) {
     return ev.event !== "orderingStart" && ["idle", "queueEmpty"].includes(ev.action || ev.event);
@@ -1519,7 +1515,6 @@ var ReactlogViewer = (() => {
   }
   function refreshExploration() {
     renderGraph();
-    renderEventList();
   }
   function updateFilterState(nodes) {
     document.getElementById("filter-node-count").textContent = `${nodes.length} of ${(reactlogData.nodes || []).length} nodes`;
@@ -3954,131 +3949,7 @@ var ReactlogViewer = (() => {
     init();
     new ResizeObserver(() => fitGraph()).observe(document.getElementById("graph-container"));
   });
-  var reactlogExports = {
-    getActiveTheme,
-    updateThemeButton,
-    toggleTheme,
-    initTheme,
-    buildGraphIndices,
-    getUpstreamNodes,
-    getDownstreamNodes,
-    getActiveLineageSet,
-    syncSearchClearButton,
-    filterLineageForNode,
-    filterItems,
-    cleanName,
-    friendlyNodeName,
-    formatHumanValue,
-    waveToBurst,
-    buildActionWaves,
-    getCurrentStepTime,
-    initTraceTimeline,
-    openSecondaryTimelineForFlush,
-    openSecondaryTimelineForNode,
-    toggleSecondaryTimelineForFlush,
-    closeSecondaryTimeline,
-    renderSecondaryTimeline,
-    updateTraceTimelineScrubber,
-    nextAction,
-    prevAction,
-    getCurrentFlushIndex,
-    getActiveFlushNodeIds,
-    selectFlush,
-    isIdleEvent,
-    seekTimelineStop,
-    prevFlush,
-    nextFlush,
-    setViewMode,
-    setPlaybackSpeed,
-    filterFlushStage,
-    toggleCollapseAllModules,
-    nodeRoleKey,
-    isClientDataNode,
-    syncRoleFilterButtons,
-    toggleRoleFilter,
-    findChangedNodes,
-    toggleChangedNodes,
-    setClientDataVisibility,
-    toggleClientData,
-    toggleUnusedNodes,
-    updateFlushUI,
-    getScopedNodes,
-    refreshExploration,
-    updateFilterState,
-    init,
-    isErrorEvent,
-    reactiveEventState,
-    graphStateAtStep,
-    nodeKind,
-    toggleInspector,
-    closeSidebarAndClearSelection,
-    toggleSettingsMenu,
-    showSidebarPanel,
-    toggleRecording,
-    escapeHTML,
-    formatTime,
-    nodeDisplayName,
-    formatEventDetails,
-    nodeLabelHTML,
-    graphNodeLabel,
-    renderEventList,
-    explainWhyNodeRan,
-    renderInspector,
-    highlightedSourceLines,
-    sourceLineHTML,
-    nodeSource,
-    showSourceFile,
-    renderInlineSource,
-    toggleSourceDrawer,
-    selectNode,
-    clearNodeSelection,
-    dependencyRanks,
-    arrangeGraphBand,
-    routeGraphEdge,
-    graphEdgePath,
-    toggleModule,
-    renderPlotPreview,
-    getNodeExecutionCounts,
-    toggleShortcutsModal,
-    getNodeShapePath,
-    renderGraph,
-    highlightDependencies,
-    resetHighlight,
-    seekTo,
-    updateActionToast,
-    setupVideoSync,
-    updateSourceHighlight,
-    togglePlay,
-    stepForward,
-    stepBack,
-    resetTimeline,
-    nodeSearchScore,
-    closeSearchChoices,
-    toggleSearchChoices,
-    clearSearchFilter,
-    handleSearch,
-    resetGraphView,
-    handleSearchKey,
-    setupPanZoom,
-    applyZoom,
-    zoomAt,
-    zoomIn,
-    zoomOut,
-    resetZoom,
-    fitGraph,
-    isFullscreen,
-    updateFullscreenButton,
-    toggleFullscreen,
-    normalizeReactlogData,
-    loadReactlogObject,
-    importReactlogJson,
-    exportReactlogJson,
-    handleReactlogFileUpload,
-    positionAnchoredPopover,
-    setupAnchoredPopover
-  };
   if (typeof window !== "undefined") {
-    Object.assign(window, reactlogExports);
     Object.defineProperties(window, {
       zoomLevel: { get: () => zoomLevel, configurable: true },
       panOffset: { get: () => panOffset, configurable: true },
@@ -4092,3 +3963,4 @@ var ReactlogViewer = (() => {
   }
   return __toCommonJS(reactlog_exports);
 })();
+if (typeof window !== "undefined") Object.assign(window, ReactlogViewer);
