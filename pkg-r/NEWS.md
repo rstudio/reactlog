@@ -14,7 +14,7 @@
 
 * New keyboard shortcuts in the report: `/` or Cmd/Ctrl+K moves to the search box. Esc clears the search, and with no search it clears the selection. The header shows the name of the current step.
 
-* The report legend groups states, links, and timeline symbols in a table. User marks, errors, and isolated links appear when the loaded log contains them.
+* The report legend groups states, links, and timeline symbols in a table. The current-step symbol uses the same downward arrowhead as the timeline playhead. User marks, errors, and isolated links appear when the loaded log contains them.
 
 * `reactlog_render(source_file = ...)` includes an app's source in the App code tab. The Reactivity sample includes its `app.R` in both the live and saved demo reports.
 

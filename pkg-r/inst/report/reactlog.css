@@ -481,13 +481,14 @@
     .timeline-marker.is-mark { background: var(--timeline-mark); z-index: 2; }
     .timeline-marker.is-error { background: var(--timeline-error); min-width: 5px; z-index: 3; }
     .timeline-marker:hover, .timeline-marker:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
-    .timeline-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); pointer-events: none; z-index: 4; }
-    .timeline-playhead::before { content: ''; position: absolute; left: -3px; top: -3px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--playhead-bg); }
+    .timeline-playhead { position: absolute; top: -3px; bottom: -3px; pointer-events: none; z-index: 4; }
+    .timeline-playhead, .timeline-key .key-position { width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); }
+    .timeline-playhead::before, .timeline-key .key-position::before { content: ''; position: absolute; left: -3px; top: -3px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--playhead-bg); }
     .timeline-key i { display: inline-block; width: 3px; height: 12px; border-radius: 1px; background: var(--timeline-idle); }
     .timeline-key .key-output { height: 8px; border-radius: 2px; background: var(--timeline-output); }
     .timeline-key .key-mark { background: var(--timeline-mark); border-radius: 1px; }
     .timeline-key .key-error { background: var(--timeline-error); width: 5px; }
-    .timeline-key .key-position { width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); }
+    .timeline-key .key-position { position: relative; border-radius: 0; }
     .timeline-tooltip { position: absolute; top: calc(100% + 6px); left: 0; max-width: min(440px, 100%); padding: 6px 9px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: .75rem var(--sans); box-shadow: 0 3px 12px #0004; z-index: 50; pointer-events: none; }
     .timeline-tooltip[hidden] { display: none; }
     .timeline-navigation { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0; }

@@ -960,6 +960,13 @@ def out():
     expect(timeline_key).to_contain_text("User mark")
     expect(timeline_key).to_contain_text("Error")
     expect(timeline_key).to_contain_text("Current step")
+    arrowhead_style = """el => {
+        const { borderTop, borderLeft, borderRight } = getComputedStyle(el, '::before');
+        return [borderTop, borderLeft, borderRight];
+    }"""
+    assert timeline_key.locator(".key-position").evaluate(
+        arrowhead_style
+    ) == page.locator("#timeline-playhead").evaluate(arrowhead_style)
     page.keyboard.press("Escape")
     expect(legend_popover).to_be_hidden()
 
