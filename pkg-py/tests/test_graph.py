@@ -142,6 +142,7 @@ def test_arrow_keys_skip_events_outside_the_visible_graph(page: Page) -> None:
 @pytest.mark.parametrize("speed", ["step", "realtime"])
 def test_playback_visits_only_visible_graph_events(page: Page, speed: str) -> None:
     page.set_content(_filtered_playback_report())
+    expect(page.locator("#playback-speed-select")).to_have_value("step")
     page.locator("#search-input").fill("id:output:result")
     page.locator("#btn-settings").click()
     page.locator("#playback-speed-select").select_option(speed)
@@ -215,7 +216,8 @@ def test_empty_graph_shows_summary_notice(page: Page) -> None:
     expect(page.locator("#scrubber-range")).to_have_attribute(
         "aria-valuetext", re.compile(r"No session selected\.")
     )
-    expect(page.locator("#scrubber-range")).to_be_visible()
+    expect(page.locator("#reactlog-svg")).to_be_visible()
+    expect(page.locator("#filter-node-count")).to_have_text("0 of 0 nodes")
 
 
 def test_r_import_search_preserves_all_nodes(page: Page) -> None:

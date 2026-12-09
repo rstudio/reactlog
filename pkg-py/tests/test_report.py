@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+from playwright.sync_api import Page, expect
 
 import reactlog
 from reactlog import format_reactlog_html, load_reactlog_json
@@ -89,10 +90,7 @@ def test_load_reactlog_json_with_r_reactlog_schema():
 
 
 @pytest.mark.parametrize("precomputed", [False, True])
-def test_activity_and_explanation_use_node_names(precomputed: bool):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js is needed to run the report's activity formatter")
+def test_activity_and_explanation_use_node_names(page: Page, precomputed: bool):
     report: dict[str, Any] = {
         "nodes": [
             {
@@ -123,61 +121,20 @@ def test_activity_and_explanation_use_node_names(precomputed: bool):
                 "end_step": 0,
             }
         ]
-    html = format_reactlog_html(report, "")
-    functions: list[str] = []
-    for name in (
-        "escapeHTML",
-        "filterItems",
-        "cleanName",
-        "formatHumanValue",
-        "formatTime",
-        "nodeDisplayName",
-        "waveToBurst",
-        "buildActionWaves",
-        "getCurrentFlushIndex",
-        "updateFlushUI",
-        "nodeKind",
-        "explainWhyNodeRan",
-    ):
-        match = re.search(rf"    function {name}\([\s\S]*?\n    \}}", html)
-        assert match is not None
-        functions.append(match[0])
-    script = (
-        "const reactlogData = "
-        + json.dumps(report)
-        + ";\n"
-        + """
-const nodeIndex = new Map(reactlogData.nodes.map(n => [n.id, n]));
-const adjUpstream = new Map();
-let allBursts = [], actionWaves = [], currentStep = 0;
-const elements = Object.fromEntries(['flush-card-title', 'flush-card-trigger'].map(id => [id, {}]));
-const document = {getElementById: id => elements[id] || null};
-"""
-        + "\n".join(functions)
-        + """
-buildActionWaves();
-updateFlushUI();
-console.log(JSON.stringify({
-  name: allBursts[0].shortLabel, action: allBursts[0].humanAction,
-  title: elements['flush-card-title'].textContent,
-  trigger: elements['flush-card-trigger'].textContent,
-  narrative: explainWhyNodeRan('r9', 0).narrative
-}));
-"""
+    page.set_content(format_reactlog_html(report, ""))
+    page.locator("#btn-toggle-inspector").click()
+    page.locator('.graph-node[data-id="r9"]').click()
+    expect(page.locator("#flush-card-title")).to_have_text(
+        "Activity 1: reactive.calc filtered_data"
     )
-    result = subprocess.run(
-        [node, "-e", script], capture_output=True, text=True, check=True
+    expect(page.locator("#flush-card-trigger")).to_have_text(
+        "Recalc: reactive.calc filtered_data"
     )
-    labels = json.loads(result.stdout)
-    assert labels["name"] == "reactive.calc filtered_data"
-    assert labels["action"] == "Recalc: reactive.calc filtered_data"
-    assert labels["title"] == "Activity 1: reactive.calc filtered_data"
-    assert labels["trigger"] == labels["action"]
-    assert (
+    story = page.locator("#why-story")
+    expect(story).to_contain_text(
         "Did not change during Recalc: reactive.calc filtered_data"
-        in labels["narrative"]
     )
-    assert "r45" not in result.stdout
+    expect(story).not_to_contain_text("r45")
 
 
 def test_graph_routes_stay_outside_node_cards():
@@ -775,13 +732,7 @@ def test_load_reactlog_json_coalesces_consecutive_invalidations():
     assert inval["status"] == "affected"
 
 
-def test_reactlog_shared_viewer_bundle_assets_and_r_adapter():
-    asset_dir = Path(reactlog.__file__).parent / "assets"
-    for name in ("reactlog.js", "reactlog.css", "reactlog.html"):
-        asset_path = asset_dir / name
-        assert asset_path.is_file()
-        assert asset_path.stat().st_size > 0
-
+def test_r_trace_normalizers_agree(page: Page):
     r_trace = [
         {
             "action": "define",
@@ -831,52 +782,24 @@ def test_reactlog_shared_viewer_bundle_assets_and_r_adapter():
         ]
     )
     loaded = load_reactlog_json(r_trace)
-    node_ids = {n["id"] for n in loaded["nodes"]}
-    assert "rNoCtxReactId" not in node_ids
-    assert node_ids == {"r1", "r2"}
-    r1_node = next(n for n in loaded["nodes"] if n["id"] == "r1")
-    assert r1_node["role"] == "source"
-    assert r1_node["type"] == "input"
-    assert loaded["edges"] == [{"from": "r1", "to": "r2", "isolated": True}]
-    assert [e["action"] for e in loaded["events"]] == [e["action"] for e in r_trace]
-    assert [e["provenance"] for e in loaded["events"][-3:]] == [
-        "observed",
-        "observed",
-        "inferred",
-    ]
-    html = format_reactlog_html(loaded, "")
-    assert "r1" in html and "r2" in html
+    page.set_content(format_reactlog_html(loaded, ""))
+    normalized = page.evaluate("trace => ReactlogViewer.normalizeReactlogData(trace)", r_trace)
 
-    node = shutil.which("node")
-    if node is not None:
-        js_path = json.dumps(str(asset_dir / "reactlog.js"))
-        trace_json = json.dumps(r_trace)
-        script = f"""
-const fs = require("fs");
-global.window = {{ addEventListener: () => {{}}, matchMedia: () => ({{ matches: false }}) }};
-global.document = {{ addEventListener: () => {{}}, getElementById: () => null, querySelector: () => null, documentElement: {{ getAttribute: () => "dark", setAttribute: () => {{}} }} }};
-const reactlogData = {{ nodes: [], edges: [], events: [] }};
-const rawAppSource = null;
-const code = fs.readFileSync({js_path}, "utf8");
-const viewer = (new Function("window", "document", "reactlogData", "rawAppSource", code + "; return ReactlogViewer;"))(global.window, global.document, reactlogData, rawAppSource);
-const normalized = viewer.normalizeReactlogData({trace_json});
-console.log(JSON.stringify({{ nodes: normalized.nodes, edges: normalized.edges, events: normalized.events }}));
-"""
-        result = subprocess.run(
-            [node, "-e", script], capture_output=True, text=True, check=True
-        )
-        parsed = json.loads(result.stdout)
-        js_node_ids = {n["id"] for n in parsed["nodes"]}
-        assert "rNoCtxReactId" not in js_node_ids
-        assert js_node_ids == {"r1", "r2"}
-        js_r1 = next(n for n in parsed["nodes"] if n["id"] == "r1")
-        assert js_r1["role"] == "source"
-        assert js_r1["type"] == "input"
-        assert parsed["edges"] == loaded["edges"]
-        for key in ("action", "provenance", "session", "step"):
-            assert [e[key] for e in parsed["events"]] == [
-                e[key] for e in loaded["events"]
-            ]
+    for report in (loaded, normalized):
+        assert {n["id"] for n in report["nodes"]} == {"r1", "r2"}
+        input_node = next(n for n in report["nodes"] if n["id"] == "r1")
+        assert (input_node["role"], input_node["type"]) == ("source", "input")
+        assert report["edges"] == [{"from": "r1", "to": "r2", "isolated": True}]
+        assert [e["action"] for e in report["events"]] == [e["action"] for e in r_trace]
+        assert [e["provenance"] for e in report["events"][-3:]] == [
+            "observed",
+            "observed",
+            "inferred",
+        ]
+    for key in ("session", "step"):
+        assert [e[key] for e in normalized["events"]] == [
+            e[key] for e in loaded["events"]
+        ]
 
 
 def test_saved_report_embeds_trace_and_links_relative_video(tmp_path: Path):
