@@ -863,7 +863,7 @@ def out():
                 "source_file": "app.py",
             },
         ],
-        "edges": [{"from": "input:x", "to": "output:out"}],
+        "edges": [{"from": "input:x", "to": "output:out", "isolated": True}],
         "events": [
             {
                 "step": 0,
@@ -895,12 +895,15 @@ def out():
     legend_btn.click()
     expect(legend_popover).to_be_visible()
     expect(legend_popover).to_contain_text("Ready")
-    expect(legend_popover).to_contain_text("Isolated dependency")
+    isolated_key = legend_popover.get_by_text("Isolated dependency", exact=True)
+    mark_key = timeline_key.get_by_text("User mark", exact=True)
+    visible_errors = legend_popover.get_by_text("Error", exact=True).filter(visible=True)
+    expect(isolated_key).to_be_visible()
+    expect(mark_key).to_be_visible()
+    expect(visible_errors).to_have_count(2)
     expect(timeline_key).to_be_visible()
     expect(timeline_key).to_contain_text("Idle")
     expect(timeline_key).to_contain_text("Output calculation")
-    expect(timeline_key).to_contain_text("User mark")
-    expect(timeline_key).to_contain_text("Error")
     expect(timeline_key).to_contain_text("Current step")
     page.keyboard.press("Escape")
     expect(legend_popover).to_be_hidden()
@@ -928,6 +931,12 @@ def out():
         "el => getComputedStyle(el).backgroundColor"
     )
     assert err_color == legend_err_color
+
+    page.evaluate("() => loadReactlogObject([{action: 'idle'}])")
+    legend_btn.click()
+    expect(isolated_key).to_be_hidden()
+    expect(mark_key).to_be_hidden()
+    expect(visible_errors).to_have_count(0)
 
 
 def test_json_menu_exports_and_imports_reactlog(page: Page, tmp_path: Path):
@@ -1032,6 +1041,15 @@ def test_video_speed_setting_controls_the_recording(page: Page):
     for rate in (0.5, 0.25, 1):
         speed.select_option(str(rate))
         expect(video).to_have_js_property("playbackRate", rate)
+
+
+def test_paused_video_status_follows_a_seek(page: Page):
+    page.set_content(format_reactlog_html(timeline_report(), CODE, video_path="demo.webm"))
+    page.locator("#session-video").evaluate("""video => {
+        Object.defineProperty(video, 'currentTime', { value: 3.2 });
+        video.dispatchEvent(new Event('seeked'));
+    }""")
+    expect(page.locator("#video-sync-status")).to_contain_text("Paused at 3.2s", timeout=1000)
 
 
 def test_node_click_highlights_without_opening_sidebar(page: Page):

@@ -2,6 +2,14 @@
 
 * `reactlog_show()`, `reactlog_render()`, and the live app shortcut open the shared Reactlog report. You can send someone the rendered HTML file and they can explore it offline.
 
+* The report legend groups states, links, and timeline symbols in a table. User marks, errors, and isolated links appear when the loaded log contains them.
+
+* `reactlog_render(source_file = ...)` includes an app's source in the App code tab. The Reactivity sample includes its `app.R` in both the live and saved demo reports.
+
+* `reactlog_record()` records a local Shiny app with Chrome and FFmpeg. The report plays the WebM recording alongside the reactive timeline.
+
+* `reactlog_show()` accepts a saved JSON log or a recording directory. For a directory, it opens the saved report with its video.
+
 * The R package now lives in `pkg-r/`. For development installs use `remotes::install_github("rstudio/reactlog/pkg-r")`.
 
 - `reactlog_show()` now uses `shiny::reactlog()` as its default `log`, so `reactlog_show()` works with no arguments after running an app (#91)

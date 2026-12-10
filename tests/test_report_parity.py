@@ -25,10 +25,13 @@ def test_rendered_reports_replay_the_same_trace(page: Page, tmp_path: Path):
         event["time"] = 1700000000 + i * 0.125
     trace = tmp_path / "trace.json"
     trace.write_text(json.dumps(log), encoding="utf-8")
+    source = 'message("</script> & demo")'
+    (tmp_path / "app.R").write_text(source + "\n", encoding="utf-8")
     subprocess.run(
         ["Rscript", "--vanilla", "-e", """
             log <- reactlog::reactlog_read("trace.json")
-            stopifnot(file.copy(reactlog::reactlog_render(log), "r.html"))
+            report <- reactlog::reactlog_render(log, source_file = "app.R")
+            stopifnot(file.copy(report, "r.html"))
             stopifnot(file.copy(reactlog::reactlog_render(log, time = FALSE), "untimed.html"))
         """],
         cwd=tmp_path,
@@ -59,5 +62,8 @@ def test_rendered_reports_replay_the_same_trace(page: Page, tmp_path: Path):
           marks: [...document.querySelectorAll('.timeline-marker')].map(m => m.title),
           controls: [...document.querySelectorAll('button[id]')].map(b => b.id),
         })"""))
+        if name == "r.html":
+            page.get_by_role("tab", name="App code").click()
+            expect(page.locator("#source-panel .source-line-content")).to_have_text(source)
     assert snapshots[0] == snapshots[1] == snapshots[2]
     assert errors == []

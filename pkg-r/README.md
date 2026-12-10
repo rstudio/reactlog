@@ -79,6 +79,7 @@ To mark a specific execution time point within your Shiny app, press the key com
 
 Here is a [demo](https://rstudio.github.io/reactlog/demo/reactlog.html) of the **reactlog** visualization applied to the [`cranwhales`](https://github.com/rstudio/cranwhales) shiny app.
 
+Open the [Reactivity demo](https://rstudio.github.io/reactlog/demo/reactivity.html) and select **App code** to see the app's `app.R`.
 
 For more examples and explanation, see the [**reactlog** vignette](https://rstudio.github.io/reactlog/articles/reactlog.html#reactlog).
 

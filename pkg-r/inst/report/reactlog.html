@@ -60,27 +60,32 @@ __REACTLOG_CSS__
       </div>
       <div class="legend-popover-anchor">
         <button type="button" class="btn icon mini" id="btn-graph-legend" popovertarget="graph-legend-popover" popovertargetaction="toggle" aria-label="Show State, Links, and Timeline legend" aria-controls="graph-legend-popover" aria-expanded="false" title="State, Links & Timeline legend">?</button>
-        <div class="legend graph-legend-popover" id="graph-legend-popover" popover="auto" role="region" aria-label="Graph legend">
-          <div class="legend-group"><span class="legend-label">State</span>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-ready)"></span>Ready</div>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-calculating)"></span>Calculating</div>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-invalidating)"></span>Invalidating</div>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-invalidated)"></span>Invalidated</div>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-frozen)"></span>Frozen</div>
-            <div class="legend-item"><span class="legend-swatch" style="background:var(--state-error)"></span>Error</div>
-          </div>
-          <div class="legend-group"><span class="legend-label">Links</span>
-            <div class="legend-item"><span class="legend-line"></span>Dependency</div>
-            <div class="legend-item"><span class="legend-line is-isolated"></span>Isolated dependency</div>
-            <div class="legend-item"><span class="legend-line is-inactive"></span>Inactive dependency</div>
-          </div>
-          <div class="legend-group timeline-key" id="timeline-key" aria-label="Timeline key"><span class="legend-label">Timeline</span>
-            <span class="legend-item"><i class="key-idle"></i>Idle</span>
-            <span class="legend-item"><i class="key-output"></i>Output calculation</span>
-            <span class="legend-item"><i class="key-mark"></i>User mark</span>
-            <span class="legend-item"><i class="key-error"></i>Error</span>
-            <span class="legend-item"><i class="key-position"></i>Current step</span>
-          </div>
+        <div class="graph-legend-popover" id="graph-legend-popover" popover="auto">
+          <table class="graph-legend-table" aria-label="Graph legend">
+            <thead><tr><th scope="col">State</th><th scope="col">Links</th><th scope="col">Timeline</th></tr></thead>
+            <tbody><tr>
+              <td><ul>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-ready)"></span></span>Ready</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-calculating)"></span></span>Calculating</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-invalidating)"></span></span>Invalidating</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-invalidated)"></span></span>Invalidated</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-frozen)"></span></span>Frozen</li>
+                <li class="legend-item" data-trace-key="error" hidden><span class="legend-key" aria-hidden="true"><span class="legend-swatch" style="background:var(--state-error)"></span></span>Error</li>
+              </ul></td>
+              <td><ul>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-line"></span></span>Dependency</li>
+                <li class="legend-item" data-trace-key="isolated" hidden><span class="legend-key" aria-hidden="true"><span class="legend-line is-isolated"></span></span>Isolated dependency</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><span class="legend-line is-inactive"></span></span>Inactive dependency</li>
+              </ul></td>
+              <td class="timeline-key" id="timeline-key"><ul>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><i class="key-idle"></i></span>Idle</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><i class="key-output"></i></span>Output calculation</li>
+                <li class="legend-item" data-trace-key="mark" hidden><span class="legend-key" aria-hidden="true"><i class="key-mark"></i></span>User mark</li>
+                <li class="legend-item" data-trace-key="error" hidden><span class="legend-key" aria-hidden="true"><i class="key-error"></i></span>Error</li>
+                <li class="legend-item"><span class="legend-key" aria-hidden="true"><i class="key-position"></i></span>Current step</li>
+              </ul></td>
+            </tr></tbody>
+          </table>
         </div>
       </div>
     </div>
@@ -267,9 +272,24 @@ __REACTLOG_CSS__
       <nav class="sidebar-rail" id="sidebar-rail" aria-label="Graph tools">
         <button class="btn icon" id="btn-toggle-inspector-bottom" onclick="showSidebarPanel('timeline')" aria-label="Node details" title="Node details"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg></button>
         <button class="btn icon" id="source-tab" aria-label="App code" title="App code" role="tab" aria-selected="false" aria-controls="source-panel" onclick="showSidebarPanel('source')"><span aria-hidden="true">&lt;/&gt;</span></button>
-        __REACTLOG_VIDEO_TAB_BTN__
+        __REACTLOG_VIDEO_BEGIN__
+        <button class="btn icon" id="video-tab" aria-label="Toggle recording" title="Toggle recording" aria-expanded="true" onclick="toggleRecording()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg></button>
+        __REACTLOG_VIDEO_END__
       </nav>
-      __REACTLOG_VIDEO_PANEL__
+      __REACTLOG_VIDEO_BEGIN__
+      <section class="video-panel" id="video-panel" aria-label="Recording">
+        <div class="video-meta">
+          <span id="video-sync-status" class="video-sync-status" role="status">Recording</span>
+          <button class="btn icon mini" onclick="toggleRecording(false)" aria-label="Hide recording" title="Hide recording">×</button>
+        </div>
+        <div class="video-container">
+          <video id="session-video" controls preload="metadata" playsinline>
+            <source src="__REACTLOG_VIDEO_SRC__" type="video/webm">
+            Your browser does not support the video tag.
+          </video>
+        </div>
+      </section>
+      __REACTLOG_VIDEO_END__
     </main>
   </div>
 

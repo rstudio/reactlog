@@ -823,8 +823,7 @@ def format_reactlog_html(
     if actual_video and "video_path" not in reactlog:
         reactlog["video_path"] = actual_video
 
-    video_tab_btn = ""
-    video_panel = ""
+    rel_video = ""
     if actual_video:
         if html_path:
             html_dir = os.path.dirname(os.path.abspath(html_path))
@@ -838,27 +837,6 @@ def format_reactlog_html(
         else:
             rel_video = html_lib.escape(os.path.basename(actual_video))
 
-        video_tab_btn = (
-            '<button class="btn icon" id="video-tab" '
-            'aria-label="Toggle recording" title="Toggle recording" aria-expanded="true" '
-            'onclick="toggleRecording()"><svg width="16" height="16" viewBox="0 0 24 24" '
-            'fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" '
-            'width="14" height="14" rx="2"/><path d="m16 10 6-4v12l-6-4"/></svg></button>'
-        )
-        video_panel = f"""
-        <section class="video-panel" id="video-panel" aria-label="Recording">
-          <div class="video-meta">
-            <span id="video-sync-status" class="video-sync-status" role="status">Recording</span>
-            <button class="btn icon mini" onclick="toggleRecording(false)" aria-label="Hide recording" title="Hide recording">×</button>
-          </div>
-          <div class="video-container">
-            <video id="session-video" controls preload="metadata" playsinline>
-              <source src="{rel_video}" type="video/webm">
-              Your browser does not support the video tag.
-            </video>
-          </div>
-        </section>
-        """
 
     escaped_json = (
         json.dumps(reactlog, indent=2)
@@ -885,8 +863,9 @@ def format_reactlog_html(
         "TITLE": escaped_title,
         "CSS": css,
         "SOURCE_HTML": formatted_source,
-        "VIDEO_TAB_BTN": video_tab_btn,
-        "VIDEO_PANEL": video_panel,
+        "VIDEO_BEGIN": "" if actual_video else "<!--",
+        "VIDEO_END": "" if actual_video else "-->",
+        "VIDEO_SRC": rel_video,
         "DATA": escaped_json,
         "RAW_SOURCE": escaped_source_raw,
         "SCRIPT": indented_js,

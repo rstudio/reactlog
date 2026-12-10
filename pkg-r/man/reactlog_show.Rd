@@ -5,19 +5,32 @@
 \alias{reactlog_show}
 \title{Reactive Log Visualizer}
 \usage{
-reactlog_render(log, session_token = NULL, time = TRUE)
+reactlog_render(
+  log,
+  session_token = NULL,
+  time = TRUE,
+  source_file = getOption("reactlog.source_file"),
+  video_file = NULL
+)
 
 reactlog_show(log = shiny::reactlog(), time = TRUE, ...)
 }
 \arguments{
-\item{log}{Log produced by shiny to be processed. Defaults to
-\code{\link[shiny:reactlog]{shiny::reactlog()}}, the log recorded in the current R session.}
+\item{log}{A Shiny log object. \code{reactlog_show()} also accepts the path to a
+JSON file from \code{\link[=reactlog_write]{reactlog_write()}} or a directory from \code{\link[=reactlog_record]{reactlog_record()}}.
+If omitted in \code{reactlog_show()}, uses \code{\link[shiny:reactlog]{shiny::reactlog()}}.}
 
 \item{session_token}{token to be used to subset which session is displayed.
 Defaults to all sessions.}
 
 \item{time}{A boolean that specifies whether or not to display the
 time that each reactive takes to calculate a result.}
+
+\item{source_file}{Optional path to the app's R source file. The report
+includes its contents in the App code tab. Set the \code{reactlog.source_file}
+option to show source in a local app's live report.}
+
+\item{video_file}{Optional WebM recording. Keep it next to the exported HTML.}
 
 \item{...}{Arguments passed on to \code{reactlog_render()}, such as \code{session_token}.}
 }
@@ -36,6 +49,10 @@ web browser to launch the reactive log visualization.
 The reactive log visualization only includes reactive activity up
 until the time the report was loaded. If you want to see more recent
 activity, refresh the browser.
+
+When given a recording directory, \code{reactlog_show()} opens the saved
+\code{reactlog.html} beside its video. The \code{time} and \code{...} arguments apply when
+rendering a log object or JSON file.
 
 Note that Shiny does not distinguish between reactive dependencies
 that "belong" to one Shiny user session versus another, so the
@@ -70,6 +87,10 @@ runApp(app)
 
 # once app has closed, display reactlog
 reactlog_show()
+
+# Reopen a saved JSON log or a recording directory
+reactlog_show("reactlog.json")
+reactlog_show("reactivity-recording")
 }
 }
 \seealso{

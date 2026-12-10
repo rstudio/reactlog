@@ -56,10 +56,16 @@ test_that("reactlog_show opens a self-contained report filtered to the session",
          label = "</script> & __REACTLOG_TITLE__"),
     list(action = "define", reactId = "other-session-node", session = "second")
   )
-  opened <- NULL
-  local_mocked_bindings(browseURL = function(url) opened <<- url, .package = "utils")
-  reactlog_show(structure(entries, version = "1"), session_token = "first", time = FALSE)
-  html <- paste(readLines(opened, encoding = "UTF-8"), collapse = "\n")
+  log <- structure(entries, version = "1")
+  json <- tempfile(fileext = ".json")
+  on.exit(unlink(json))
+  reactlog_write(log, json)
+  local_mocked_bindings(browseURL = identity, .package = "utils")
+  from_log <- reactlog_show(log, session_token = "first", time = FALSE)
+  from_json <- reactlog_show(json, session_token = "first", time = FALSE)
+  lines <- readLines(from_log, encoding = "UTF-8")
+  expect_identical(readLines(from_json, encoding = "UTF-8"), lines)
+  html <- paste(lines, collapse = "\n")
   expect_match(html, 'id="scrubber-range"', fixed = TRUE)
   expect_match(html, 'data-calculation-time="false"', fixed = TRUE)
   expect_match(html, "global-node", fixed = TRUE)
@@ -71,4 +77,21 @@ test_that("reactlog_show opens a self-contained report filtered to the session",
   expect_identical(jsonlite::fromJSON(data, simplifyVector = FALSE)[[2]]$label, entries[[2]]$label)
   expect_false(grepl("</script>", data, fixed = TRUE))
   expect_false(grepl("<script src=", html, fixed = TRUE))
+})
+
+test_that("reactlog_show opens the saved report in its recording directory", {
+  recording <- tempfile("saved #100% session ")
+  dir.create(recording)
+  on.exit(unlink(recording, recursive = TRUE))
+  local_mocked_bindings(browseURL = identity, .package = "utils")
+  expect_error(reactlog_show(recording), "missing reactlog.html", fixed = TRUE)
+
+  report <- file.path(recording, "reactlog.html")
+  writeLines('<video src="recording.webm"></video>', report)
+  file.create(file.path(recording, "recording.webm"))
+
+  url <- reactlog_show(recording)
+  expect_match(url, "^file://")
+  expect_match(url, "saved%20%23100%25%20session%20", fixed = TRUE)
+  expect_true(endsWith(utils::URLdecode(url), normalizePath(report, winslash = "/")))
 })
