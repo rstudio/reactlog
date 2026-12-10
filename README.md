@@ -15,8 +15,8 @@ Install Chrome or Chromium, FFmpeg on your `PATH`, and the R packages `chromote`
 
 ```r
 app <- system.file("examples/03_reactivity", package = "reactlog")
-report <- reactlog::reactlog_record(app, "reactivity-recording")
-browseURL(report)
+reactlog::reactlog_record(app, "reactivity-recording")
+reactlog::reactlog_show("reactivity-recording")
 ```
 
 Use the app in the Chrome window, then click **Finish recording**. The new directory contains the HTML report, the JSON log, and the WebM video. Keep the HTML and video together to replay them offline.
