@@ -17,6 +17,10 @@
 #' until the time the report was loaded. If you want to see more recent
 #' activity, refresh the browser.
 #'
+#' When given a recording directory, `reactlog_show()` opens the saved
+#' `reactlog.html` beside its video. The `time` and `...` arguments apply when
+#' rendering a log object or JSON file.
+#'
 #' Note that Shiny does not distinguish between reactive dependencies
 #' that "belong" to one Shiny user session versus another, so the
 #' visualization will include all reactive activity that has taken place
@@ -35,8 +39,9 @@
 #' enabled, it's possible for any user of your app to see at least some
 #' of the source code of your reactive expressions and observers.
 #'
-#' @param log Log produced by shiny to be processed. Defaults to
-#'   [shiny::reactlog()], the log recorded in the current R session.
+#' @param log A Shiny log object. `reactlog_show()` also accepts the path to a
+#'   JSON file from [reactlog_write()] or a directory from [reactlog_record()].
+#'   If omitted in `reactlog_show()`, uses [shiny::reactlog()].
 #' @param time A boolean that specifies whether or not to display the
 #' time that each reactive takes to calculate a result.
 #' @param ... Arguments passed on to `reactlog_render()`, such as `session_token`.
@@ -58,9 +63,31 @@
 #'
 #' # once app has closed, display reactlog
 #' reactlog_show()
+#'
+#' # Reopen a saved JSON log or a recording directory
+#' reactlog_show("reactlog.json")
+#' reactlog_show("reactivity-recording")
 #' }
 
 reactlog_show <- function(log = shiny::reactlog(), time = TRUE, ...) {
+  if (is.character(log) && length(log) == 1L && is.null(attr(log, "version"))) {
+    if (dir.exists(log)) {
+      report <- file.path(log, "reactlog.html")
+      if (!utils::file_test("-f", report)) {
+        stop("Recording directory is missing reactlog.html: ", log, call. = FALSE)
+      }
+      # Encode path characters while preserving file URL separators.
+      path <- normalizePath(report, winslash = "/", mustWork = TRUE)
+      path <- utils::URLencode(enc2utf8(path), reserved = TRUE, repeated = TRUE)
+      path <- gsub("%2F", "/", path, fixed = TRUE)
+      path <- sub("^([A-Za-z])%3A/", "/\\1:/", path)
+      return(utils::browseURL(paste0("file://", sub("^//", "", path))))
+    }
+    if (!utils::file_test("-f", log)) {
+      stop("Expected a Reactlog JSON file or recording directory: ", log, call. = FALSE)
+    }
+    log <- reactlog_read(log)
+  }
   file <- reactlog_render(log, time = as.logical(time), ...)
   utils::browseURL(file)
 }
