@@ -56,9 +56,10 @@ list. The option is read for each entry, so set it before the app starts.
 `reactlogShow(time = TRUE)` in `rstudio/shiny:R/graph.R` calls
 `check_reactlog()` and then `reactlog::reactlog_show(reactlog(), time = time)`.
 
-`reactlog_show(log, time = TRUE, ...)` calls `reactlog_render()` and opens the
-file with `utils::browseURL()`. This shows all sessions. It can be called with
-any saved log, for example after the app has stopped.
+`reactlog_show(log, time = TRUE, ...)` renders an in-memory log or a JSON file
+from `reactlog_write()`, then opens the result with `utils::browseURL()`. With
+a directory from `reactlog_record()`, it opens the saved `reactlog.html` in that
+directory so the video keeps its relative path.
 
 ### `/reactlog` endpoint (Ctrl/Cmd+F3 and the module)
 

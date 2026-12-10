@@ -10,6 +10,8 @@
 
 * `reactlog_record()` records a local Shiny app with Chrome and FFmpeg. The report plays the WebM recording alongside the reactive timeline.
 
+* `reactlog_show()` accepts a saved JSON log or a recording directory. For a directory, it opens the saved report with its video.
+
 * The R package now lives in `pkg-r/`. For development installs use `remotes::install_github("rstudio/reactlog/pkg-r")`.
 
 - `reactlog_show()` now uses `shiny::reactlog()` as its default `log`, so `reactlog_show()` works with no arguments after running an app (#91)
