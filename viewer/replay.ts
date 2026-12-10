@@ -133,3 +133,57 @@ export function replayGraph(trace: ReactlogTrace, step: number) {
   for (const id of frozen) states.set(id, "frozen");
   return { states, inactiveEdges, calculationTimes };
 }
+
+const GENERIC_NAME_TOKENS = new Set(["ui", "dl", "modal", "help"]);
+const MIN_GROUP_SIZE = 4;
+
+function namePrefix(name: string): string | null {
+  const tokens = name.split(/[_.-]/).filter(Boolean);
+  while (tokens.length > 1 && GENERIC_NAME_TOKENS.has(tokens[0]!)) tokens.shift();
+  return tokens.length > 1 ? tokens[0]! : null;
+}
+
+function mostCommon(values: Iterable<string | null | undefined>): string | null {
+  const counts = new Map<string, number>();
+  let best: string | null = null;
+  for (const value of values) {
+    if (!value) continue;
+    const count = (counts.get(value) ?? 0) + 1;
+    counts.set(value, count);
+    if (best === null || count > counts.get(best)!) best = value;
+  }
+  return best;
+}
+
+// Apps without Shiny modules still name their inputs and outputs by feature
+// (`input$viz_xvar`, `output$viz_plot`). Use that prefix to group nodes so a
+// large graph can be collapsed. Nodes that already have a module are skipped.
+export function inferNodeGroups(
+  nodes: readonly { id: string; label?: string; module?: string }[],
+  edges: readonly { from: string; to: string }[]
+): Map<string, string> {
+  const groups = new Map<string, string>();
+  const unnamed: string[] = [];
+  for (const node of nodes) {
+    if (node.module) continue;
+    const names = [...String(node.label ?? node.id).matchAll(/\b(?:input|output)\$([\w.-]+)/g)];
+    const group = mostCommon(names.map(match => namePrefix(match[1]!)));
+    if (group) groups.set(node.id, group);
+    // A shared name such as `input$dataset` stays outside every group.
+    else if (!names.length) unnamed.push(node.id);
+  }
+  const neighbours = new Map<string, string[]>();
+  for (const { from, to } of edges) {
+    neighbours.set(from, [...(neighbours.get(from) ?? []), to]);
+    neighbours.set(to, [...(neighbours.get(to) ?? []), from]);
+  }
+  const named = new Map(groups);
+  for (const id of unnamed) {
+    const group = mostCommon((neighbours.get(id) ?? []).map(other => named.get(other)));
+    if (group) groups.set(id, group);
+  }
+  const sizes = new Map<string, number>();
+  groups.forEach(group => sizes.set(group, (sizes.get(group) ?? 0) + 1));
+  groups.forEach((group, id) => { if (sizes.get(group)! < MIN_GROUP_SIZE) groups.delete(id); });
+  return groups;
+}

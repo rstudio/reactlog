@@ -113,7 +113,12 @@ __REACTLOG_CSS__
           <div class="graph-top-row">
             <div class="zoom-controls">
               <div class="filter-state" aria-label="Current exploration scope">
+                <select class="filter-select" id="activity-select" aria-label="Activity view" title="Show only the nodes in the current activity, or every node" onchange="setViewMode(this.value)">
+                  <option value="full">All nodes</option>
+                  <option value="flush">Current activity</option>
+                </select>
                 <span id="filter-node-count" role="status" aria-live="polite"></span>
+                <button type="button" class="btn mini" id="btn-unused-nodes" hidden onclick="toggleUnusedNodes()" title="Nodes with no dependencies that never ran"></button>
                 <div id="active-filters"></div>
               </div>
               <button class="btn icon mini" onclick="zoomIn()" aria-label="Zoom in" title="Zoom in"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg></button>
@@ -128,13 +133,6 @@ __REACTLOG_CSS__
                     <select class="filter-select settings-select" id="clientdata-select" aria-label="Clientdata visibility" onchange="setClientDataVisibility(this.value)">
                       <option value="hide">Hide clientdata</option>
                       <option value="show">Show clientdata</option>
-                    </select>
-                  </div>
-                  <div class="settings-menu-item">
-                    <label for="activity-select" class="settings-menu-label">Activity</label>
-                    <select class="filter-select settings-select" id="activity-select" aria-label="Activity view" onchange="setViewMode(this.value)">
-                      <option value="full">Show all activity</option>
-                      <option value="flush">Show current activity</option>
                     </select>
                   </div>
                   <div class="settings-menu-item">
@@ -228,24 +226,28 @@ __REACTLOG_CSS__
               <div class="why-narrative" id="why-story">
                 Click any node in the reactive graph or step through the timeline to see why it ran and what caused it.
               </div>
-              <div class="why-dag-tree" id="why-cascade-flow"></div>
             </div>
 
             <div class="node-details-card" id="node-details-card">
               <div class="node-details-header">
                 <div class="node-details-name" id="insp-title">session</div>
-                <span class="node-details-meta" id="insp-meta-line">Line —</span>
-                <span class="node-details-meta" id="insp-runs-badge" style="margin-left: 6px; font-weight: 600;"></span>
-                <button class="btn mini" id="btn-filter-lineage" onclick="filterLineageForNode(selectedNodeId)" title="Filter graph to this node, its ancestors, and descendants" style="display:none;margin-left:auto;">Filter lineage</button>
-                <span id="insp-type" style="display:none">Initialization event</span>
-                <span id="insp-status" style="display:none">active</span>
+                <div class="node-details-meta">
+                  <span id="insp-type">Initialization event</span>
+                  <span id="insp-runs-badge"></span>
+                  <span id="insp-meta-line"></span>
+                </div>
+                <button class="btn mini" id="btn-filter-lineage" onclick="filterLineageForNode(selectedNodeId)" hidden>Filter lineage</button>
               </div>
+              <details class="node-label-details" id="insp-label-details" hidden>
+                <summary>Full label</summary>
+                <pre id="insp-full-label"></pre>
+              </details>
               <div class="node-connections" id="insp-downstream-section">
-                <div class="connections-label">Feeds into (Downstream):</div>
+                <div class="connections-label">Feeds into</div>
                 <div class="connections-pills" id="insp-downstream-list"><span class="conn-pill-empty">None</span></div>
               </div>
               <div class="node-connections" id="insp-upstream-section">
-                <div class="connections-label">Depends on (Upstream):</div>
+                <div class="connections-label">Depends on</div>
                 <div class="connections-pills" id="insp-upstream-list"><span class="conn-pill-empty">None</span></div>
               </div>
             </div>

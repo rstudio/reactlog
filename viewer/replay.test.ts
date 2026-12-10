@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { replayGraph, traceForReplay } from "./replay";
+import { inferNodeGroups, replayGraph, traceForReplay } from "./replay";
 
 test("replays a dependency switch and can seek backward without changing the trace", () => {
   const trace = {
@@ -40,4 +40,19 @@ test("rejects unknown versions at the replay boundary", () => {
     () => traceForReplay({ trace_version: 2, log: [] }),
     /Unsupported Reactlog trace version/
   );
+});
+
+test("groups module-less nodes by the feature prefix in their names", () => {
+  const nodes = [
+    { id: "a", label: "input$viz_xvar" },
+    { id: "b", label: "input$viz_yvar" },
+    { id: "c", label: "output$ui_viz_type" },
+    { id: "d", label: "reactive({ input$viz_xvar; input$viz_yvar; input$dataset })" },
+    { id: "e", label: "observe({ sendData() })" },
+    { id: "f", label: "input$dataset" },
+    { id: "g", label: "input$reg_run" },
+    { id: "h", label: "input$viz_color", module: "plots" },
+  ];
+  const groups = inferNodeGroups(nodes, [{ from: "a", to: "e" }, { from: "f", to: "d" }]);
+  assert.deepEqual(Object.fromEntries(groups), { a: "viz", b: "viz", c: "viz", d: "viz", e: "viz" });
 });
