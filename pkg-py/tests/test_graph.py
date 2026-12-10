@@ -27,6 +27,126 @@ def load_graph_report(
     page.locator("#flush-card").evaluate("el => el.open = true")
 
 
+@pytest.mark.parametrize(
+    ("actions", "initial_step"),
+    [
+        (["define", "queueEmpty", "enter", "idle"], "1"),
+        (["define", "idle", "userMark", "enter", "mark", "idle"], "4"),
+        (["define", "enter"], "0"),
+    ],
+)
+def test_report_starts_at_last_mark_or_first_idle(
+    page: Page, actions: list[str], initial_step: str
+) -> None:
+    log = [
+        {"action": action, "reactId": "x", "type": "reactiveVal", "time": step}
+        for step, action in enumerate(actions)
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    expect(page.get_by_role("slider", name="Timeline step scrubber")).to_have_value(
+        initial_step
+    )
+
+
+def test_later_definition_keeps_its_shape_when_scrubbed_to_start(page: Page) -> None:
+    log = [
+        {"action": "define", "reactId": "x", "type": "reactiveVal", "time": 0},
+        {"action": "define", "reactId": "height", "label": "plot height", "time": 1},
+        {"action": "exit", "reactId": "height", "time": 2},
+        {"action": "idle", "time": 3},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    node = page.locator('.graph-node[data-id="height"]')
+    card = node.locator(".node-card")
+    scrubber.fill("3")
+    ready_fill = card.evaluate("card => getComputedStyle(card).fill")
+    shape = card.get_attribute("d")
+    assert shape is not None
+
+    scrubber.fill("0")
+    expect(node).to_have_attribute("data-state", "ghost")
+    expect(card).to_have_attribute("d", shape)
+    assert card.evaluate("card => getComputedStyle(card).fill") != ready_fill
+    expect(node).not_to_contain_text(re.compile(r"ghost|ready|undefined", re.I))
+    expect(node.locator(":scope > title")).to_have_text("plot height")
+
+    scrubber.fill("1")
+    expect(node).to_have_attribute("data-state", "invalidated")
+    expect(card).to_have_attribute("d", shape)
+
+
+def test_rapid_module_hover_changes_highlight_once_per_frame(page: Page) -> None:
+    data = {
+        "nodes": [
+            {"id": "x", "type": "input", "role": "source"},
+            {"id": "a", "type": "output", "role": "observer", "module": "alpha"},
+            {"id": "b", "type": "output", "role": "observer", "module": "beta"},
+        ],
+        "edges": [{"from": "x", "to": "a"}, {"from": "x", "to": "b"}],
+        "events": [{"action": "idle", "time": 0}],
+    }
+    page.emulate_media(reduced_motion="reduce")
+    page.set_content(format_reactlog_html(data, ""))
+    frames = page.evaluate("""async () => {
+        const graph = document.querySelector('#reactlog-svg');
+        const boxes = [...graph.querySelectorAll('.module-box')];
+        const activeBox = () => graph.querySelector('.module-box.is-hovered')?.dataset.module;
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const moveOver = box => {
+            const rect = box.firstElementChild.getBoundingClientRect();
+            graph.dispatchEvent(new MouseEvent('mousemove', {
+                clientX: rect.left + rect.width / 2,
+                clientY: rect.top + rect.height / 2,
+            }));
+        };
+        moveOver(boxes[0]);
+        await frame();
+        const before = activeBox();
+        moveOver(boxes[1]);
+        moveOver(boxes[0]);
+        moveOver(boxes[1]);
+        const sameFrame = activeBox();
+        await frame();
+        return [before, sameFrame, activeBox()];
+    }""")
+    assert frames == ["alpha", "alpha", "beta"]
+
+    for module in ("alpha", "beta"):
+        page.locator(f'.module-box[data-module="{module}"] .module-toggle-icon').click()
+    page.mouse.move(0, 0)
+
+    highlights = page.evaluate("""async () => {
+        const alpha = document.querySelector('.graph-node[data-id="module:alpha"]');
+        const beta = document.querySelector('.graph-node[data-id="module:beta"]');
+        const edges = [alpha, beta].map(node =>
+            document.querySelector(`.graph-edge[data-to="${node.dataset.id}"]`));
+        const snapshot = () => edges.map(edge => Number(getComputedStyle(edge).opacity));
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const enter = node => node.dispatchEvent(new MouseEvent('mouseenter'));
+        const leave = node => node.dispatchEvent(new MouseEvent('mouseleave'));
+        enter(alpha);
+        await frame();
+        const before = snapshot();
+        leave(alpha);
+        enter(beta);
+        leave(beta);
+        enter(alpha);
+        leave(alpha);
+        enter(beta);
+        const sameFrame = snapshot();
+        await frame();
+        const nextFrame = snapshot();
+        leave(beta);
+        await frame();
+        return {before, sameFrame, nextFrame, cleared: snapshot()};
+    }""")
+    assert highlights["before"][0] > highlights["before"][1]
+    assert highlights["sameFrame"] == highlights["before"]
+    assert highlights["nextFrame"][0] < highlights["nextFrame"][1]
+    assert highlights["cleared"][0] == highlights["cleared"][1]
+
+
 def test_new_edge_is_highlighted_without_a_moving_dot(page: Page) -> None:
     data = {
         "nodes": [
@@ -118,6 +238,7 @@ def _filtered_playback_report() -> str:
 def test_arrow_keys_skip_events_outside_the_visible_graph(page: Page) -> None:
     page.set_content(_filtered_playback_report())
     scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    scrubber.fill("0")
     play = page.locator("#btn-play")
     play.focus()
     play.press("ArrowRight")
@@ -142,6 +263,7 @@ def test_arrow_keys_skip_events_outside_the_visible_graph(page: Page) -> None:
 @pytest.mark.parametrize("speed", ["step", "realtime"])
 def test_playback_visits_only_visible_graph_events(page: Page, speed: str) -> None:
     page.set_content(_filtered_playback_report())
+    page.locator("#scrubber-range").fill("0")
     expect(page.locator("#playback-speed-select")).to_have_value("step")
     page.locator("#search-input").fill("id:output:result")
     page.locator("#btn-settings").click()
@@ -298,7 +420,7 @@ def test_fit_large_graph(page: Page) -> None:
     assert bounds["zoom"] < 0.4
 
 
-def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None:
+def test_app_box_frames_modules_and_edges_avoid_nodes(page: Page) -> None:
     data = {
         "nodes": [
             {
@@ -394,7 +516,7 @@ def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None
 
     layout = page.evaluate("""() => {
         const appRect = document.querySelector('.app-box rect').getBoundingClientRect();
-        const modRects = Array.from(document.querySelectorAll('.module-box rect'))
+        const modRects = Array.from(document.querySelectorAll('.module-box > rect'))
             .map(el => el.getBoundingClientRect());
         const allCards = Array.from(document.querySelectorAll('.graph-node'))
             .map(el => ({id: el.dataset.id, role: el.dataset.role, box: el.querySelector('.node-card').getBoundingClientRect()}));
@@ -429,13 +551,15 @@ def test_app_box_left_of_modules_and_edges_avoid_input_nodes(page: Page) -> None
                 }
             }
         }
+        const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
         return {
-            appRight: appRect.right,
-            modLeftMin: Math.min(...modRects.map(r => r.left)),
+            framed: modRects.every(r => r.left > appRect.left && r.right < appRect.right && r.top > appRect.top && r.bottom < appRect.bottom),
+            apart: modRects.every((a, i) => modRects.every((b, j) => i === j || !overlaps(a, b))),
             intersections,
         };
     }""")
-    assert layout["appRight"] < layout["modLeftMin"]
+    assert layout["framed"]
+    assert layout["apart"]
     assert layout["intersections"] == []
 
 
@@ -452,7 +576,7 @@ def test_large_report_hides_unused_nodes_until_asked(page: Page) -> None:
         "events": [{"action": "idle", "time": 0}],
     }
     page.set_content(format_reactlog_html(data, ""))
-    expect(page.locator("#activity-select")).to_have_value("flush")
+    expect(page.locator("#activity-select")).to_have_value("highlight")
     expect(page.locator("#filter-node-count")).to_have_text("3 of 300 nodes")
     unused = page.locator("#btn-unused-nodes")
     expect(unused).to_have_text("297 unused hidden")
@@ -517,8 +641,16 @@ def test_large_report_collapses_groups_inferred_from_names(page: Page) -> None:
     expect(page.locator("#filter-node-count")).to_have_text("201 of 201 nodes")
     expect(page.locator(".graph-node")).to_have_count(51)
     expect(page.locator(".graph-edge")).to_have_count(1)
-    page.locator('.graph-node[data-id="module:tool0"]').click()
-    expect(page.locator(".graph-node")).to_have_count(54)
-    expect(page.locator(".module-box")).to_contain_text("Group tool0")
-    page.locator(".module-collapse-btn").click()
+    tile = page.locator('.graph-node[data-id="module:tool0"]')
+    tile.click()
     expect(page.locator(".graph-node")).to_have_count(51)
+    tile.locator(".module-toggle-icon").click()
+    expect(page.locator(".graph-node")).to_have_count(54)
+    expect(page.locator(".module-box")).to_contain_text("Module tool0")
+    page.locator(".module-box .module-toggle-icon").click()
+    expect(page.locator(".graph-node")).to_have_count(51)
+
+    page.locator('.graph-node[data-id="module:tool1"]').dblclick()
+    expect(page.locator("#search-input")).to_have_value("module:tool1")
+    expect(page.locator("#filter-node-count")).to_have_text("4 of 201 nodes")
+    expect(page.locator('.graph-node[data-id="out:tool1"]')).to_be_visible()

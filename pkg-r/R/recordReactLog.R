@@ -43,7 +43,8 @@ reactlog_record <- function(app_dir, output_dir = "reactlog-recording", interact
   trace_route <- paste0("/", basename(tempfile("reactlog-trace-")))
   app <- callr::r_bg(
     function(app_dir, host, port, trace_route) {
-      options(shiny.reactlog = TRUE)
+      # keep.source lets Shiny log the file and lines of each reactive.
+      options(shiny.reactlog = TRUE, keep.source = TRUE)
       app <- shiny::shinyAppDir(app_dir)
       handler <- app$httpHandler
       app$httpHandler <- function(req) {
@@ -157,7 +158,7 @@ reactlog_record <- function(app_dir, output_dir = "reactlog-recording", interact
   reactlog_write(log, file.path(output, "reactlog.json"))
   source_file <- file.path(app_dir, "app.R")
   html <- reactlog_render(
-    log, source_file = if (file.exists(source_file)) source_file, video_file = video
+    log, source_file = if (file.exists(source_file)) source_file else app_dir, video_file = video
   )
   stopifnot(file.copy(html, file.path(output, "reactlog.html")))
   if (file.exists(output_dir) || !file.rename(output, output_dir)) {

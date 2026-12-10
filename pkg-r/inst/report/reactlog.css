@@ -1,4 +1,5 @@
     :root {
+      --state-ghost: #ffffff;
       --state-ready: #a3c586;
       --state-calculating: #fcbf49;
       --state-invalidating: #969696;
@@ -187,6 +188,8 @@
     .search-clear:hover { background: var(--surface-3); color: var(--accent-hover); }
     .search-toggle { position: absolute; right: 2px; top: 2px; width: 24px; height: 24px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: pointer; }
     .search-input::placeholder { color: var(--text-muted); }
+    /* With no text there is no clear button, so the placeholder can use its space. */
+    .search-input:placeholder-shown { padding-right: 1.7rem; }
     .filter-select { height: 28px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0 0.5rem; font-size: 0.72rem; font-weight: 600; cursor: pointer; }
     .filter-select:hover { border-color: var(--border-strong); background: var(--surface-2); }
     .empty-graph-message { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: var(--text-muted); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: .75rem; text-align: center; z-index: 1; }
@@ -245,9 +248,14 @@
     .shortcuts-table td { padding: 0.4rem 0.2rem; border-bottom: 1px solid var(--border); color: var(--text); }
     .shortcut-key { display: inline-block; padding: 0.15rem 0.45rem; background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 4px; font-family: var(--mono); font-size: 0.75rem; color: var(--accent); font-weight: 600; }
     .graph-edge[data-active="true"] { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.8px !important; }
-    .graph-node.is-dimmed, .module-box.is-dimmed, .app-box.is-dimmed { opacity: 0.3; filter: grayscale(1); }
+    /* Dimmed nodes keep their state colour, so ready and invalidated still read apart. */
+    .graph-node.is-dimmed { opacity: 0.45; }
+    .module-box.is-dimmed, .app-box.is-dimmed { opacity: 0.3; filter: grayscale(1); }
+    .graph-node.is-highlighted .node-card { stroke: var(--accent) !important; stroke-width: 3px !important; }
     .graph-edge.is-dimmed { opacity: 0.15 !important; stroke: var(--text-muted) !important; stroke-width: 1.8px !important; filter: grayscale(1); animation: none; }
     .graph-edge.is-connected { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.5px !important; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 55%, transparent)); }
+    .has-hover-highlight .graph-edge:not(.is-hover-connected) { opacity: 0.15; }
+    .graph-edge.is-hover-connected { opacity: 1; stroke: var(--accent); stroke-width: 2.5px; }
     .graph-node.is-connected .node-card { stroke: color-mix(in srgb, var(--accent) 70%, var(--border-strong)) !important; stroke-width: 2.2px !important; }
     #btn-clear-selection[hidden], #btn-inspect-selection[hidden] { display: none; }
     #btn-toggle-inspector-bottom.has-selection { border-color: var(--accent); color: var(--accent); position: relative; }
@@ -265,13 +273,17 @@
     .module-box { cursor: default; }
     .module-box:focus { outline: none; }
     .module-box:focus rect { stroke: var(--accent); stroke-width: 2.5; }
-    .module-collapse-btn { cursor: pointer; }
+    .module-collapse-btn { cursor: default; }
     .module-collapse-btn:focus { outline: none; }
     .module-collapse-btn:focus text { fill: var(--accent) !important; text-decoration: underline; }
-    .module-collapse-btn:hover text { fill: var(--accent) !important; }
-    .module-collapse-icon { opacity: 0; transition: opacity 120ms ease; pointer-events: none; }
-    .module-collapse-btn:hover .module-collapse-icon,
-    .module-collapse-btn:focus .module-collapse-icon { opacity: 1; }
+    /* The open and close icons are always there, quiet until the pointer is near. */
+    .module-toggle-icon { cursor: pointer; opacity: 0.55; transition: opacity 200ms ease; }
+    .module-toggle-icon rect { fill: transparent; stroke: transparent; transition: fill 120ms ease, stroke 120ms ease; }
+    .module-toggle-icon path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+    .graph-node .module-toggle-icon path { stroke: #0f172a; }
+    .module-box.is-hovered .module-toggle-icon, .graph-node:hover .module-toggle-icon, .graph-node:focus .module-toggle-icon { opacity: 1; }
+    .module-toggle-icon:hover rect { fill: color-mix(in srgb, var(--accent) 18%, transparent); stroke: var(--accent); }
+    .graph-node .module-toggle-icon:hover rect { fill: #0f172a22; stroke: #0f172a; }
     #insp-plot { margin: 12px 0; }
     #insp-plot-image { width: 100%; border-radius: 8px; background: white; }
     #insp-plot-caption { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
@@ -408,7 +420,7 @@
     .btn, .search-input, .filter-select { min-height: 32px; }
     .btn.icon { width: 32px; flex-shrink: 0; }
     .search-wrap { flex: 1 1 200px; max-width: 320px; }
-    .search-results { top: calc(100% + 6px); right: 0; left: auto; padding: 8px; }
+    .search-results { top: calc(100% + 6px); left: 0; right: auto; padding: 8px; }
     .search-results button { border-radius: 5px; margin-top: 4px; line-height: 1.5; }
     .search-summary { padding: 6px; color: var(--text-muted); font-size: 0.75rem; }
     .graph-container { display: flex; flex-direction: column; }
@@ -455,7 +467,7 @@
     .trace-timeline-bar { display: flex; flex-direction: column; flex-shrink: 0; border-bottom: 1px solid var(--border); background: var(--bg); padding: 5px 16px; }
     .trace-timeline-row { display: flex; align-items: center; gap: 8px; width: 100%; }
     .trace-track-wrap { position: relative; height: 16px; flex: 1; min-width: 0; background: var(--track-bg); border-radius: 3px; touch-action: none; }
-    .header-center .search-wrap { flex: 0 1 280px; min-width: min(210px, 100%); max-width: 340px; }
+    .header-center .search-wrap { flex: 0 1 260px; min-width: min(210px, 100%); max-width: 340px; }
     #scrubber-range { appearance: none; -webkit-appearance: none; background: transparent; position: absolute; inset: 0; width: 100%; height: 16px; margin: 0; cursor: pointer; }
     #scrubber-range::-webkit-slider-runnable-track { height: 16px; background: linear-gradient(to right, var(--track-fill) var(--progress, 0%), transparent var(--progress, 0%)); }
     #scrubber-range::-moz-range-track { height: 16px; background: transparent; }
@@ -469,13 +481,14 @@
     .timeline-marker.is-mark { background: var(--timeline-mark); z-index: 2; }
     .timeline-marker.is-error { background: var(--timeline-error); min-width: 5px; z-index: 3; }
     .timeline-marker:hover, .timeline-marker:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
-    .timeline-playhead { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); pointer-events: none; z-index: 4; }
-    .timeline-playhead::before { content: ''; position: absolute; left: -3px; top: -3px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--playhead-bg); }
+    .timeline-playhead { position: absolute; top: -3px; bottom: -3px; pointer-events: none; z-index: 4; }
+    .timeline-playhead, .timeline-key .key-position { width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); }
+    .timeline-playhead::before, .timeline-key .key-position::before { content: ''; position: absolute; left: -3px; top: -3px; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--playhead-bg); }
     .timeline-key i { display: inline-block; width: 3px; height: 12px; border-radius: 1px; background: var(--timeline-idle); }
     .timeline-key .key-output { height: 8px; border-radius: 2px; background: var(--timeline-output); }
     .timeline-key .key-mark { background: var(--timeline-mark); border-radius: 1px; }
     .timeline-key .key-error { background: var(--timeline-error); width: 5px; }
-    .timeline-key .key-position { width: 2px; background: var(--playhead-bg); box-shadow: 0 0 0 1px var(--playhead-ring); }
+    .timeline-key .key-position { position: relative; border-radius: 0; }
     .timeline-tooltip { position: absolute; top: calc(100% + 6px); left: 0; max-width: min(440px, 100%); padding: 6px 9px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--text); font: .75rem var(--sans); box-shadow: 0 3px 12px #0004; z-index: 50; pointer-events: none; }
     .timeline-tooltip[hidden] { display: none; }
     .timeline-navigation { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex-shrink: 0; }
@@ -578,3 +591,4 @@
     .graph-node .module-name { fill: #3b0764; }
     .graph-node[data-state="frozen"] .module-name { fill: #e9d5ff; }
     .step-display { margin-left: 8px; color: var(--text-muted); }
+    .action-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 0.78rem var(--sans); color: var(--text); }

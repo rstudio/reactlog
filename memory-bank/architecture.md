@@ -13,12 +13,28 @@ The report UI lives in `viewer/`. Both packages embed the same HTML, CSS and Jav
 
 `viewer/reactlog.ts` treats a log with `LARGE_GRAPH_NODE_COUNT` (200) or more nodes differently, so that dense apps stay readable:
 
-- `init()` opens on "Current activity" (`setViewMode('flush')`) and hides unused nodes (`unusedNodeIds`: no edge and never ran). The `#btn-unused-nodes` button toggles them.
+- `init()` hides unused nodes (`unusedNodeIds`: no edge and never ran). The `#btn-unused-nodes` button toggles them.
 - `inferNodeGroups()` in `viewer/replay.ts` sets `node.group` from name prefixes (`input$viz_xvar` gives `viz`) for nodes with no Shiny module. `nodeGroup(n)` returns the module or the group; rendering uses it wherever it draws boxes.
 - Inferred groups start in `autoCollapsedGroups`. They are drawn collapsed only while the scoped node count is at least 200 (`autoCollapseActive`), so a single interaction still shows real nodes.
-- Collapsed tiles share the App band, and nodes with no visible edge are wrapped into a grid when there are more than `MAX_LOOSE_COLUMN`. Without this the ranked layout becomes one tall column.
 
-Small graphs take none of these paths. Browser tests for both live in `pkg-py/tests/test_graph.py`.
+Small graphs take none of these paths.
+
+Every report opens in "Auto highlight" at the last user mark, the first idle point if there are no marks, or step zero if there are neither. `autoHighlightNode()` returns the first node that started invalidating or calculating in the current burst and holds it until that node's `invalidateEnd` or `exit`. `renderGraph()` dims the other nodes and keeps their state colour. Node and module hover updates run once per animation frame. Browser tests live in `pkg-py/tests/test_graph.py`.
+
+### Graph layout in the report viewer
+
+`viewer/layout.ts` places every node with [dagre](https://github.com/dagrejs/dagre) (`rankdir: LR`), which esbuild bundles into `reactlog.js`. It has no DOM code, so `viewer/replay.test.ts` tests it under Node.
+
+- `layoutGraph()` splits the graph into connected parts, ranks each part with dagre, and packs the parts into columns. Nodes with no edge fill a grid. Dagre alone would stack all unconnected parts in one very tall column.
+- Inside one part, end nodes that share the same neighbours (for example 30 inputs read by one reactive) become a "fan": a grid a few columns wide that dagre sees as one node. This keeps the graph wide instead of tall. An edge from an inner column of a fan runs along the gap under its row.
+- `layoutBoxes()` handles module and group boxes in two levels: each box is laid out on its own, then the boxes are laid out with the unboxed nodes as large nodes. Dagre's own compound mode is not used because it throws on real logs (tried with dagre 0.8.5 and `@dagrejs/dagre` 3.1.4).
+- An edge that crosses a box border follows dagre's route between the boxes, then runs along a free lane at the top or bottom of the box and drops into the gap beside its node. This keeps it off other nodes.
+- `renderGraph()` gets the layout through `cachedLayout()`. Nodes with a later `define` event keep their layout positions and appear white without a state label until that step. `edgePath()` turns a route into a curve.
+- Collapsed tiles are unboxed nodes. The App box is a frame around the whole graph, so module boxes sit inside it.
+
+### App code in the report viewer
+
+`reactlogData.sources` maps file names to code. `reactlog_render(source_file=)` fills it from files and directories (`read_sources()`), plus files the log's `srcfile` fields name. In the viewer, `linkNodesToSources()` gives each node a `source_file` and `line`: from the `srcref` that Shiny logs on `createContext` (matched to a node by the later `enter` event with the same `ctxId`), or, when the log has none, from `sourceLocator()` in `viewer/replay.ts`, which finds a node's label in the code and accepts only a single match. A log recorded without `options(keep.source = TRUE)` has no `srcref`.
 
 ## R and Python entry points
 

@@ -1,7 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactlogData, ReactlogNode } from "./types";
-import { checkTraceVersion, inferNodeGroups, reactiveEventState, replayGraph, traceForReplay } from "./replay";
+import { checkTraceVersion, inferNodeGroups, sourceLocator, reactiveEventState, replayGraph, traceForReplay } from "./replay";
 import type { ReactlogTrace } from "./replay";
+import { edgeKey, layoutBoxes } from "./layout";
+import type { BoxLayout, Point } from "./layout";
 
 declare let reactlogData: ReactlogData;
 declare let rawAppSource: string | null | undefined;
@@ -23,7 +25,6 @@ const ICONS = {
 
 const ALL_ROLES = ['source', 'conductor', 'effect', 'output'];
 const LARGE_GRAPH_NODE_COUNT = 200;
-const MAX_LOOSE_COLUMN = 12;
 // Play advances about a quarter as fast as holding the right arrow key.
 const PLAY_STEP_MS = 150;
 let currentStep = 0;
@@ -40,13 +41,14 @@ let changedNodeIds: any = null;
 // Nodes with no edge that never ran. Large graphs hide them until asked.
 const unusedNodeIds: Set<string> = new Set();
 let showUnused = true;
+const moduleNames: Set<string> = new Set();
 let activeBurstIndex = 0;
 let zoomLevel = 1;
 let panOffset = { x: 0, y: 0 };
 let isPanning = false;
 let startPan = { x: 0, y: 0 };
 let maxSessionDuration = 1.0;
-let timelineStops: any[] = [];
+let timelineStops: { step: number; kind: string }[] = [];
 let videoFrameRequest: any = null;
 let graphSeekTime: any = null;
 let videoFrameRequestKind: any = null;
@@ -135,7 +137,29 @@ function buildGraphIndices() {
 
   const connected = new Set(edges.flatMap((e: any) => [e.from, e.to]));
   unusedNodeIds.clear();
+  moduleNames.clear();
+  nodes.forEach((n: any) => { if (nodeGroup(n)) moduleNames.add(nodeGroup(n).toLowerCase()); });
   nodes.forEach((n: any) => { if (!connected.has(n.id) && !executionCounts.get(n.id)) unusedNodeIds.add(n.id); });
+}
+
+// Make every node point at a file in `sources` where it can: match the file
+// name the log gave, or failing that find the node's label in the code.
+function linkNodesToSources() {
+  const sources = reactlogData.sources || {};
+  const files = Object.keys(sources);
+  if (!files.length) return;
+  const locate = sourceLocator(sources);
+  (reactlogData.nodes || []).forEach((n: any) => {
+    if (n.source_file && !Object.prototype.hasOwnProperty.call(sources, n.source_file)) {
+      const name = String(n.source_file).replace(/\\/g, '/');
+      const matches = files.filter((file) => file.endsWith('/' + name) || name.endsWith('/' + file));
+      n.source_file = matches.length === 1 ? matches[0] : undefined;
+      if (!n.source_file) n.line = undefined;
+    }
+    if (Number.isInteger(n.line) && (n.source_file || files.length === 1)) return;
+    const found = locate(n.label || '');
+    if (found) { n.source_file = found.file; n.line = found.line; n.endLine = undefined; }
+  });
 }
 
 function isLargeGraph() {
@@ -732,7 +756,7 @@ function openSecondaryTimelineForFlush(wave?: any) {
   renderSecondaryTimeline();
 }
 
-function openSecondaryTimelineForNode(nodeId: any) {
+function openSecondaryTimelineForNode() {
   openSecondaryTimelineForFlush();
 }
 
@@ -821,7 +845,7 @@ function renderSecondaryTimeline() {
       }
     }
     const invArray = [...new Set(filterItems(Array.from(wave.invalidatedNodes).map(friendlyNodeName), Boolean))];
-    let invLabel = '';
+    let invLabel: string;
     if (invArray.length === 1) {
       invLabel = invArray[0];
     } else if (invArray.length <= 2) {
@@ -849,7 +873,7 @@ function renderSecondaryTimeline() {
       }
     }
     const calcArray = [...new Set(filterItems(wave.calcs.map((c: any) => friendlyNodeName(c.nodeId || c.name || c.id)), Boolean))];
-    let calcLabel = '';
+    let calcLabel: string;
     if (calcArray.length === 1) {
       calcLabel = calcArray[0];
     } else if (calcArray.length <= 2) {
@@ -877,7 +901,7 @@ function renderSecondaryTimeline() {
       }
     }
     const outArray = [...new Set(filterItems(wave.outputs.map((o: any) => friendlyNodeName(o.nodeId || o.name || o.id)), Boolean))];
-    let outLabel = '';
+    let outLabel: string;
     if (outArray.length === 1) {
       outLabel = outArray[0];
     } else if (outArray.length <= 2) {
@@ -952,6 +976,9 @@ function updateTraceTimelineScrubber(curSec: any) {
   if (curWave?.recorded && !curWave.completed) flushText += ' (in progress)';
   if ((ev?.action || ev?.event) === 'userMark') flushText = `Mark: ${ev!.node_label || ev!.label || ev!.details || ''}`;
   const statusText = ev ? (isIdleEvent(ev) ? 'Idle' : ['mark', 'userMark'].includes(ev.action || ev.event || '') ? `User mark${ev.details ? ' · ' + nodeDisplayName(String(ev.details)) : ''}` : (formatEventDetails(ev) || ev.action || ev.event || '')) : 'No events';
+  const actionTitle = document.getElementById('action-title')!;
+  actionTitle.textContent = statusText;
+  actionTitle.title = `${statusText} · ${flushText}`;
   const range = (document.getElementById('scrubber-range') as any);
   const percent = 100 * currentStep / Math.max(1, events.length - 1);
   range.style.setProperty('--progress', `${percent}%`);
@@ -1358,12 +1385,19 @@ function updateFilterState(nodes: any) {
 }
 
 let replayTrace: ReactlogTrace;
+const nodeDefinitionSteps = new Map<string, number>();
 
 function init() {
   if (Array.isArray(reactlogData) || (reactlogData && (!reactlogData.nodes || !reactlogData.events))) {
     reactlogData = normalizeReactlogData(reactlogData);
   }
   replayTrace = traceForReplay(reactlogData);
+  nodeDefinitionSteps.clear();
+  replayTrace.log.forEach(({ action, reactId }, step) => {
+    if (action === 'define' && reactId && !nodeDefinitionSteps.has(reactId)) {
+      nodeDefinitionSteps.set(reactId, step);
+    }
+  });
   initTheme();
   const large = isLargeGraph();
   autoCollapsedGroups.clear();
@@ -1377,6 +1411,7 @@ function init() {
       if (group) { n.group = group; autoCollapsedGroups.add(group); }
     });
   }
+  linkNodesToSources();
   buildGraphIndices();
   // Hiding every node would leave an empty graph.
   showUnused = !large || unusedNodeIds.size === (reactlogData.nodes?.length ?? 0);
@@ -1387,25 +1422,25 @@ function init() {
 
   const scrubber = (document.getElementById('scrubber-range') as any);
   scrubber.max = Math.max(0, events.length - 1);
-  scrubber.value = 0;
 
   showSourceFile(reactlogData.entry_file || Object.keys(reactlogData.sources || {})[0]);
-  renderEventList();
-  renderGraph();
+  // A report rendered without the app's source has nothing to show here.
+  document.getElementById('source-tab')!.hidden = !rawAppSource && !Object.keys(reactlogData.sources || {}).length;
   initTraceTimeline();
   const availableKeys = new Set<string>(timelineStops.map(({ kind }) => kind));
   if (reactlogData.edges?.some((edge) => edge.isolated)) availableKeys.add('isolated');
   document.querySelectorAll<HTMLElement>('[data-trace-key]').forEach((key) => {
     key.hidden = !availableKeys.has(key.dataset.traceKey ?? '');
   });
-  seekTo(0);
-  updateFlushUI();
-  fitGraph();
+  const lastMark = timelineStops.filter(({ kind }) => kind === 'mark').at(-1);
+  const firstIdle = timelineStops.find(({ kind }) => kind === 'idle');
+  currentViewMode = 'highlight';
   toggleInspector(false);
-  setViewMode(large ? 'flush' : 'full');
+  seekTo(lastMark?.step ?? firstIdle?.step ?? 0);
+  fitGraph();
 }
 
-const reactiveStateColors: Record<string, string> = { ready: 'var(--state-ready)', calculating: 'var(--state-calculating)', invalidating: 'var(--state-invalidating)', invalidated: 'var(--state-invalidated)', frozen: 'var(--state-frozen)', error: 'var(--state-error)' };
+const reactiveStateColors: Record<string, string> = { ghost: 'var(--state-ghost)', ready: 'var(--state-ready)', calculating: 'var(--state-calculating)', invalidating: 'var(--state-invalidating)', invalidated: 'var(--state-invalidated)', frozen: 'var(--state-frozen)', error: 'var(--state-error)' };
 
 function isErrorEvent(ev: any) {
   return ev && (typeof ev.error === 'string' || (ev.action || ev.event) === 'outputError');
@@ -1727,7 +1762,7 @@ function explainWhyNodeRan(nodeId: any, stepIdx: any) {
     );
     const inactiveParents = filterItems(directParents, (p: any) => !activeParents.includes(p));
 
-    let narrative = '';
+    let narrative: string;
     if (targetNode.role === 'source' || targetNode.type === 'input') {
       const valChange = curWave && curWave.humanAction ? curWave.humanAction : targetLabel;
       narrative = `<p>Changed at ${escapeHTML(formatTime(execTime))}.</p><p title="${escapeHTML(valChange)}">${escapeHTML(inspectorName(valChange))}</p>`;
@@ -1875,10 +1910,13 @@ function renderInspector() {
 }
 
 const pythonKeywords = new Set(["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"]);
+const rKeywords = new Set(["if", "else", "repeat", "while", "function", "for", "in", "next", "break", "return", "TRUE", "FALSE", "NULL", "NA", "NaN", "Inf", "library", "require"]);
 const highlightedSourceCache: Map<any, any> = new Map();
 
-function highlightedSourceLines(source: any) {
+// `filename` picks the keyword list: R for `.R` files, Python otherwise.
+function highlightedSourceLines(source: any, filename = '') {
   if (highlightedSourceCache.has(source)) return highlightedSourceCache.get(source);
+  const keywords = /\.r$/i.test(filename) ? rKeywords : pythonKeywords;
   // Tokenize the whole file so triple-quoted strings keep their color across lines.
   // Escape every token before adding our own spans; imported JSON contains raw code.
   const tokens = /#[^\r\n]*|[rRuUbBfF]{0,2}(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')|\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?[\d_]+)?[jJ]?)|\b[A-Za-z_]\w*\b|[-+*/%=<>!&|^~:@.,;()[\]{}]/g;
@@ -1890,7 +1928,7 @@ function highlightedSourceLines(source: any) {
     if (token.startsWith('#')) kind = 'comment';
     else if (/^[rRuUbBfF]{0,2}["']/.test(token)) kind = 'string';
     else if (/^\d/.test(token)) kind = 'number';
-    else if (pythonKeywords.has(token)) kind = 'keyword';
+    else if (keywords.has(token)) kind = 'keyword';
     else if (!/^\w/.test(token)) kind = 'operator';
     // Close spans on each line so snippets can be sliced without broken markup.
     markup += token.split('\n').map((part: any) => kind && part
@@ -1919,16 +1957,27 @@ function showSourceFile(filename: any) {
   if (!Object.prototype.hasOwnProperty.call(sources, filename)) return;
   const selector = (document.getElementById('source-file-select') as any);
   selector.replaceChildren();
+  // Files in folders are grouped by their top folder, e.g. one group per package.
+  const groups: Map<string, HTMLElement> = new Map();
   Object.keys(sources).forEach((name: any) => {
     const option = document.createElement('option');
-    option.value = name; option.textContent = name;
-    selector.appendChild(option);
+    const slash = name.indexOf('/');
+    option.value = name; option.textContent = slash < 0 ? name : name.slice(slash + 1);
+    if (slash < 0) { selector.appendChild(option); return; }
+    const folder = name.slice(0, slash);
+    if (!groups.has(folder)) {
+      const group = document.createElement('optgroup');
+      group.label = folder;
+      groups.set(folder, group);
+      selector.appendChild(group);
+    }
+    groups.get(folder)!.appendChild(option);
   });
   selector.hidden = false;
   selector.value = filename;
   displayedSourceFile = filename;
   const code = (document.querySelector('#source-panel code') as any);
-  code.innerHTML = highlightedSourceLines(sources[filename]).map((line: any, i: any) => sourceLineHTML(line, i + 1)).join('');
+  code.innerHTML = highlightedSourceLines(sources[filename], filename).map((line: any, i: any) => sourceLineHTML(line, i + 1)).join('');
 }
 
 function renderInlineSource(node: any) {
@@ -1944,7 +1993,7 @@ function renderInlineSource(node: any) {
   }
 
   drawer.hidden = false;
-  const lines = highlightedSourceLines(source);
+  const lines = highlightedSourceLines(source, node.source_file || '');
   const startLine = Math.max(0, node.line - 1);
   const endLine = Math.min(lines.length, startLine + 4);
 
@@ -2018,270 +2067,66 @@ function isCollapsed(name: any) {
   return collapsedModules.has(name) || (autoCollapseActive && autoCollapsedGroups.has(name));
 }
 
-// Rank the condensed graph: cycles share a rank, every other edge goes right.
-function dependencyRanks(nodes: any, edges: any) {
-  const children: Map<any, any[]> = new Map(nodes.map((n: any) => [n.id, []]));
-  edges.forEach((e: any) => children.get(e.from)?.push(e.to));
-  let serial = 0;
-  const indices: Map<any, any> = new Map(), low: Map<any, any> = new Map(), stack: any[] = [], onStack: Set<any> = new Set();
-  const component: Map<any, any> = new Map(), components: any[] = [];
-  function visit(id: any) {
-    indices.set(id, serial); low.set(id, serial++); stack.push(id); onStack.add(id);
-    for (const next of children.get(id) || []) {
-      if (!indices.has(next)) { visit(next); low.set(id, Math.min(low.get(id), low.get(next))); }
-      else if (onStack.has(next)) low.set(id, Math.min(low.get(id), indices.get(next)));
-    }
-    if (low.get(id) === indices.get(id)) {
-      const members: any[] = []; let next: any;
-      do { next = stack.pop(); onStack.delete(next); component.set(next, components.length); members.push(next); } while (next !== id);
-      components.push(members);
-    }
+const layoutCache: Map<string, BoxLayout> = new Map();
+
+// Stepping through the timeline redraws the same graph, so keep its layout.
+function cachedLayout(nodes: { id: string; box: string }[], edges: any[], size: { width: number; height: number }) {
+  // Aim for the shape of the graph area, so a wide screen gets a wide graph.
+  const svg = document.getElementById('reactlog-svg')!;
+  const shape = svg.clientWidth && svg.clientHeight ? svg.clientWidth / svg.clientHeight : 1.6;
+  const aspect = Math.round(Math.min(3, Math.max(1.2, shape)) * 4) / 4;
+  const key = JSON.stringify([aspect, nodes, edges.map((e: any) => [e.from, e.to])]);
+  let layout = layoutCache.get(key);
+  if (!layout) {
+    if (layoutCache.size >= 12) layoutCache.clear();
+    layout = layoutBoxes(nodes, edges, size, aspect);
+    layoutCache.set(key, layout);
   }
-  nodes.forEach((n: any) => { if (!indices.has(n.id)) visit(n.id); });
-  const ranks = components.map(() => 0), incoming = components.map(() => 0), outgoing: Set<any>[] = components.map(() => new Set());
-  edges.forEach((e: any) => {
-    const from = component.get(e.from), to = component.get(e.to);
-    if (from !== to && !outgoing[from]!.has(to)) { outgoing[from]!.add(to); incoming[to]!++; }
-  });
-  const queue = filterItems(incoming.map((count: any, i: any) => count === 0 ? i : -1), (i: any) => i >= 0);
-  for (let i = 0; i < queue.length; i++) {
-    const from = queue[i];
-    outgoing[from]!.forEach((to: any) => { ranks[to] = Math.max(ranks[to]!, ranks[from]! + 1); if (--incoming[to]! === 0) queue.push(to); });
-  }
-  return new Map(nodes.map((n: any) => [n.id, ranks[component.get(n.id)]]));
+  return layout;
 }
 
-function arrangeGraphBand(members: any, edges: any, ranks: any, top: any, colWidth: any, rowHeight: any) {
-  const columns: Map<any, any> = new Map();
-  members.forEach((n: any) => {
-    const rank = ranks.get(n.id);
-    if (!columns.has(rank)) columns.set(rank, []);
-    columns.get(rank).push(n);
-  });
-  const ordered = [...columns.keys()].sort((a: any, b: any) => a - b);
-  const order: Map<any, any> = new Map();
-  columns.forEach((col: any) => col.forEach((n: any, i: any) => order.set(n.id, i)));
-  // Alternate sweeps group nodes by their neighbours without moving them across modules.
-  for (let pass = 0; pass < 4; pass++) {
-    const reverse = pass % 2 === 1;
-    for (const rank of reverse ? ordered.slice().reverse() : ordered) {
-      const col = columns.get(rank), scores: Map<any, any> = new Map();
-      col.forEach((n: any) => {
-        const peers = filterItems(filterItems(edges, (e: any) => reverse ? e.from === n.id : e.to === n.id)
-          .map((e: any) => reverse ? e.to : e.from), (id: any) => order.has(id));
-        scores.set(n.id, peers.length
-          ? peers.reduce((sum: any, id: any) => sum + order.get(id) + ranks.get(id) / 1000, 0) / peers.length
-          : order.get(n.id));
-      });
-      col.sort((a: any, b: any) => scores.get(a.id) - scores.get(b.id) || order.get(a.id) - order.get(b.id));
-      col.forEach((n: any, i: any) => order.set(n.id, i));
-    }
+// A smooth curve through the layout's points that leaves and enters each one
+// horizontally. The layout is offset by the same amount as the nodes.
+function edgePath(route: Point[]) {
+  const points = route.map((p) => ({ x: p.x + 50, y: p.y + 78 }));
+  let d = `M ${points[0]!.x} ${points[0]!.y}`;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!, reach = (b.x - a.x) / 2;
+    d += ` C ${a.x + reach} ${a.y} ${b.x - reach} ${b.y} ${b.x} ${b.y}`;
   }
-  const rows = Math.max(1, ...[...columns.values()].map((col: any) => col.length));
-  const positions: Record<string, any> = {};
-  for (const rank of ordered) {
-    const col = columns.get(rank);
-    let previous = -1;
-    col.forEach((n: any, i: any) => {
-      const parents = filterItems(edges, (e: any) => e.to === n.id && positions[e.from]).map((e: any) => positions[e.from].y);
-      const preferred = parents.length
-        ? Math.round((parents.reduce((sum: any, y: any) => sum + y, 0) / parents.length - top - 40) / rowHeight)
-        : i;
-      const row = Math.max(previous + 1, Math.min(rows - col.length + i, preferred));
-      positions[n.id] = { x: 150 + rank * colWidth, y: top + 40 + row * rowHeight };
-      previous = row;
-    });
-  }
-  return { positions, rows };
+  return d;
 }
 
-function routeGraphEdge(edge: any, positions: any, nodeWidth: any, nodeHeight: any, edges: any = []) {
-  const from = positions[edge.from], to = positions[edge.to];
-  if (!from || !to) return [];
-  const offset = (outgoing: any, id: any) => {
-    const refY = positions[id].y;
-    const peers = filterItems(edges, (e: any) => outgoing ? e.from === id : e.to === id)
-      .sort((a: any, b: any) => {
-        const first = outgoing ? a.to : a.from, second = outgoing ? b.to : b.from;
-        const dy = positions[first].y - positions[second].y;
-        if (dy !== 0) return dy;
-        const dx = positions[first].x - positions[second].x;
-        if (dx !== 0) return positions[first].y <= refY ? dx : -dx;
-        return first.localeCompare(second);
-      });
-    const index = peers.indexOf(edge);
-    return peers.length > 1 && index >= 0
-      ? (index / (peers.length - 1) - 0.5) * Math.min(nodeHeight - 20, (peers.length - 1) * 12) : 0;
-  };
-  const x1 = from.x + nodeWidth / 2, y1 = from.y + offset(true, edge.from);
-  const forward = to.x > from.x;
-  const x2 = to.x + (forward ? -1 : 1) * nodeWidth / 2, y2 = to.y + offset(false, edge.to);
-  const lane = Math.max(0, edges.indexOf(edge));
-  let points: any;
-  if (forward && x2 - x1 < nodeWidth) {
-    const gutter = x1 + (x2 - x1) * (0.3 + (lane % 7) * 0.065);
-    points = [[x1, y1], [gutter, y1], [gutter, y2], [x2, y2]];
-  } else {
-    const clearance = 12, inset = 18 + (lane % 4) * 4;
-    const exit = x1 + inset, entry = x2 + (forward ? -inset : inset);
-    const left = Math.min(exit, entry), right = Math.max(exit, entry);
-    const obstacles = filterItems(Object.values(positions), (p: any) =>
-      p.x + nodeWidth / 2 + clearance > left && p.x - nodeWidth / 2 - clearance < right);
-    const gapMidpoints: any[] = [];
-    const ys = [...new Set(obstacles.map((p: any) => p.y))].sort((a: any, b: any) => a - b);
-    const topPad = (py: any) => {
-      const idx = ys.indexOf(py);
-      return (idx === 0 || (idx > 0 && py - ys[idx - 1] > 120)) ? 42 : clearance;
-    };
-    for (let i = 1; i < ys.length; i++) {
-      const upperBottom = ys[i - 1] + nodeHeight / 2 + clearance;
-      const lowerTop = ys[i] - nodeHeight / 2 - topPad(ys[i]);
-      if (lowerTop >= upperBottom) gapMidpoints.push((upperBottom + lowerTop) / 2);
-    }
-    if (ys.length) {
-      gapMidpoints.push(ys[0] - nodeHeight / 2 - topPad(ys[0]) - 6);
-      gapMidpoints.push(ys[ys.length - 1] + nodeHeight / 2 + clearance + 10);
-    }
-    const candidates = [y1, y2, (y1 + y2) / 2, ...gapMidpoints, ...obstacles.flatMap((p: any) =>
-      [p.y - nodeHeight / 2 - topPad(p.y), p.y + nodeHeight / 2 + clearance])];
-    const minClear = (y: any) => obstacles.length
-      ? Math.min(...obstacles.map((p: any) => Math.abs(y - p.y) - nodeHeight / 2))
-      : 40;
-    const targetColNodes = filterItems(Object.values(positions), (p: any) => p !== to && Math.abs(p.x - to.x) < nodeWidth);
-    const spanEdges = filterItems(edges, (o: any) => o !== edge && positions[o.from] && positions[o.to] &&
-      Math.max(positions[o.from].x, positions[o.to].x) >= left && Math.min(positions[o.from].x, positions[o.to].x) <= right);
-    const crossCost = (y: any) => {
-      const minY = Math.min(y, y2), maxY = Math.max(y, y2);
-      let penalty = 0;
-      for (const p of targetColNodes) {
-        if (p.y >= minY - nodeHeight / 2 && p.y <= maxY + nodeHeight / 2) penalty += 500;
-      }
-      for (const o of spanEdges) {
-        const oy1 = positions[o.from].y, oy2 = positions[o.to].y;
-        if ((y - oy1) * (y2 - oy2) < 0 || (oy2 > minY && oy2 < maxY)) penalty += 250;
-      }
-      return penalty;
-    };
-    const cost = (y: any) => Math.abs(y1 - y) + Math.abs(y2 - y) + Math.abs(y - y2) * 0.15 + crossCost(y) - Math.min(45, minClear(y)) * 0.4;
-    const valid = filterItems(candidates, (candidate: any) => obstacles.every((p: any) =>
-      candidate <= p.y - nodeHeight / 2 - topPad(p.y) || candidate >= p.y + nodeHeight / 2 + clearance));
-    let y = (valid.length ? valid : candidates).sort((a: any, b: any) => cost(a) - cost(b))[0];
-    const stagger = ((lane % 5) - 2) * 4;
-    if (obstacles.length && y !== y1 && y !== y2 && stagger && obstacles.every((p: any) => (y + stagger) <= p.y - nodeHeight / 2 - topPad(p.y) || (y + stagger) >= p.y + nodeHeight / 2 + clearance)) {
-      y += stagger;
-    }
-    points = [[x1, y1], [exit, y1], [exit, y], [entry, y], [entry, y2], [x2, y2]];
-  }
-  const route: any[] = [];
-  for (const point of points) {
-    const last = route[route.length - 1];
-    if (last && last[0] === point[0] && last[1] === point[1]) continue;
-    while (route.length > 1) {
-      const a = route[route.length - 2], b = route[route.length - 1];
-      if ((a[0] === b[0] && b[0] === point[0]) || (a[1] === b[1] && b[1] === point[1])) route.pop();
-      else break;
-    }
-    route.push(point);
-  }
-  return route;
+// Show only one module's nodes, opened up, through the search box.
+function filterToModule(name: string) {
+  collapsedModules.delete(name);
+  autoCollapsedGroups.delete(name);
+  selectedSearchNodeId = null;
+  focusedNodeId = null;
+  selectedNodeId = null;
+  const query = 'module:' + name;
+  (document.getElementById('search-input') as any).value = query;
+  handleSearch(query, true);
+  closeSearchChoices();
 }
 
-function graphEdgePath(edge: any, positions: any, nodeWidth: any, nodeHeight: any, edges: any = []) {
-  const route = routeGraphEdge(edge, positions, nodeWidth, nodeHeight, edges);
-  if (route.length < 2) return '';
-  const from = positions[edge.from], to = positions[edge.to];
-  const portX = (p: any, yOff: any, side: any) => {
-    const edgeX = p.x + (side === 'right' ? 1 : -1) * nodeWidth / 2;
-    const type = p?.nodeType, role = p?.nodeRole || type;
-    if (!type || type === 'module') return edgeX;
-    const wc = 20, t = Math.min(1, Math.abs(yOff) / (nodeHeight / 2));
-    if (side === 'right' && (role === 'source' || type === 'input' || role === 'conductor' || type === 'calc')) return edgeX - wc * t;
-    if (side === 'left' && role !== 'source' && type !== 'input') return edgeX + wc * (1 - t);
-    return edgeX;
-  };
-  const forward = to.x > from.x;
-  const [, y1] = route[0], [, y2] = route[route.length - 1];
-  const x1 = portX(from, y1 - from.y, 'right');
-  const x2 = portX(to, y2 - to.y, forward ? 'left' : 'right');
-  const clearance = 12;
-  const toLeft = to.x - nodeWidth / 2;
-  const lineSeg = (ax: number, ay: number, bx: number, by: number) =>
-    `C ${(2 * ax + bx) / 3} ${(2 * ay + by) / 3}, ${(ax + 2 * bx) / 3} ${(ay + 2 * by) / 3}, ${bx} ${by}`;
-  const hasNotchLead = forward && x2 > toLeft + 0.5 && Math.abs(y2 - y1) > 1;
-  const curveEndX = hasNotchLead ? Math.max(x1 + 12, toLeft - 4) : x2;
-  const dx = Math.max(24, (curveEndX - x1) * 0.45);
-  const canCurveDirectly = curveEndX > x1 && (() => {
-    const obs = Object.entries(positions).filter(([id]: any) => id !== edge.from && id !== edge.to);
-    if (!obs.length) return true;
-    const cx1 = x1 + dx, cx2 = curveEndX - dx;
-    for (let step = 1; step < 20; step++) {
-      const t = step / 20, mt = 1 - t;
-      const bx = mt * mt * mt * x1 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * curveEndX;
-      const by = mt * mt * mt * y1 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y2;
-      if (obs.some(([, p]: any) => Math.abs(bx - p.x) < nodeWidth / 2 + clearance && Math.abs(by - p.y) < nodeHeight / 2 + clearance)) {
-        return false;
-      }
+// Auto highlight follows one node at a time: the first to start invalidating
+// until it has finished, or the first to start calculating until it is ready.
+// Nodes that start and finish inside that span do not take the highlight.
+function autoHighlightNode(step: number): string | null {
+  const events = replayTrace.log;
+  const wave = allBursts[getCurrentFlushIndex(step)];
+  let held: { id: string; until: string } | null = null;
+  for (let i = Math.max(0, wave?.startStep ?? 0); i <= step && i < events.length; i++) {
+    const event = events[i]!, id = event.reactId;
+    if (!id) continue;
+    if (!held && (event.action === 'invalidateStart' || event.action === 'enter')) {
+      held = { id, until: event.action === 'enter' ? 'exit' : 'invalidateEnd' };
+    } else if (held && held.id === id && event.action === held.until && i < step) {
+      held = null;
     }
-    return true;
-  })();
-  if (canCurveDirectly) {
-    const curve = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${curveEndX - dx} ${y2}, ${curveEndX} ${y2}`;
-    return hasNotchLead ? `${curve} ${lineSeg(curveEndX, y2, x2, y2)}` : curve;
   }
-  const isGutterRoute = forward && (to.x - from.x - nodeWidth) < nodeWidth;
-  const laneY = !isGutterRoute && route.length >= 5
-    ? route[2][1]
-    : !isGutterRoute && route.length === 4
-      ? (Math.abs(route[1][0] - route[0][0]) >= Math.abs(route[3][0] - route[2][0]) ? route[1][1] : route[2][1])
-      : (y1 + y2) / 2;
-  if (forward) {
-    const lane = Math.max(0, edges.indexOf(edge));
-    const outPeers = filterItems(edges, (e: any) => e.from === edge.from && positions[e.to])
-      .sort((a: any, b: any) => positions[a.to].y - positions[b.to].y || a.to.localeCompare(b.to));
-    const outIdx = Math.max(0, outPeers.indexOf(edge));
-    const outSlot = laneY < y1 ? outIdx : Math.max(0, outPeers.length - 1 - outIdx);
-    const fromRight = from.x + nodeWidth / 2;
-    const midObs = filterItems(Object.values(positions), (p: any) => p.x - nodeWidth / 2 > fromRight && p.x + nodeWidth / 2 < toLeft);
-    let exitX: any, entryX: any;
-    if (midObs.length) {
-      const firstObsLeft = Math.min(...midObs.map((p: any) => p.x - nodeWidth / 2));
-      const lastObsRight = Math.max(...midObs.map((p: any) => p.x + nodeWidth / 2));
-      exitX = Math.max(fromRight + 16, Math.min(firstObsLeft - 16, fromRight + 28 + outSlot * 12));
-      entryX = Math.min(toLeft - 24, Math.max(lastObsRight + 16, toLeft - 34 - (lane % 4) * 6));
-      if (entryX < exitX) entryX = exitX = (exitX + entryX) / 2;
-    } else {
-      exitX = Math.min((fromRight + toLeft) / 2, fromRight + 42 + outSlot * 10);
-      entryX = Math.max(exitX, toLeft - 42);
-    }
-    const spanX = Math.max(8, entryX - exitX);
-    const dy1 = laneY - y1, ad1 = Math.abs(dy1), s1 = Math.sign(dy1);
-    const dy2 = y2 - laneY, ad2 = Math.abs(dy2), s2 = Math.sign(dy2);
-    const r1 = Math.min(22, ad1 / 2, spanX / 2);
-    const r2 = Math.min(22, ad2 / 2, spanX / 2, Math.max(6, toLeft - entryX - 2));
-    const segs = [`M ${x1} ${y1}`];
-    if (ad1 < 2) {
-      segs.push(lineSeg(x1, y1, exitX + r1, laneY));
-    } else {
-      segs.push(`C ${(x1 + exitX) / 2} ${y1}, ${exitX} ${y1}, ${exitX} ${y1 + s1 * r1}`);
-      if (ad1 > 2 * r1 + 0.5) segs.push(lineSeg(exitX, y1 + s1 * r1, exitX, laneY - s1 * r1));
-      segs.push(`C ${exitX} ${laneY - s1 * r1 * 0.45}, ${exitX + r1 * 0.45} ${laneY}, ${exitX + r1} ${laneY}`);
-    }
-    if (entryX - r2 > exitX + r1 + 0.5) {
-      segs.push(lineSeg(exitX + r1, laneY, entryX - r2, laneY));
-    }
-    if (ad2 < 2) {
-      segs.push(lineSeg(Math.max(exitX + r1, entryX - r2), laneY, x2, y2));
-    } else {
-      segs.push(`C ${entryX - r2 * 0.45} ${laneY}, ${entryX} ${laneY + s2 * r2 * 0.45}, ${entryX} ${laneY + s2 * r2}`);
-      if (ad2 > 2 * r2 + 0.5) segs.push(lineSeg(entryX, laneY + s2 * r2, entryX, y2 - s2 * r2));
-      segs.push(`C ${entryX} ${y2 - s2 * r2 * 0.45}, ${entryX + r2 * 0.45} ${y2}, ${entryX + r2} ${y2}`);
-      segs.push(lineSeg(entryX + r2, y2, x2, y2));
-    }
-    return segs.join(' ');
-  }
-  const exitX = route[1][0], entryX = route[route.length - 2][0];
-  const midStart = (x1 + exitX) / 2, midEnd = (x2 + entryX) / 2;
-  return `M ${x1} ${y1} C ${exitX} ${y1}, ${exitX} ${laneY}, ${midStart} ${laneY} C ${(2 * midStart + midEnd) / 3} ${laneY}, ${(midStart + 2 * midEnd) / 3} ${laneY}, ${midEnd} ${laneY} C ${entryX} ${laneY}, ${entryX} ${y2}, ${x2} ${y2}`;
+  return held && nodeIndex.has(held.id) ? held.id : null;
 }
 
 function toggleModule(name: any) {
@@ -2358,16 +2203,23 @@ function graphRepresentative(node: ReactlogNode) {
   return group && isCollapsed(group) ? `module:${group}` : node.id;
 }
 
+let hoverHighlightFrame = 0;
+
 function renderGraph() {
   const svg = (document.getElementById('graph-content') as any);
   if (!svg) return;
+  cancelAnimationFrame(hoverHighlightFrame);
+  svg.classList.remove('has-hover-highlight');
   svg.innerHTML = '';
   const isLight = getActiveTheme() === 'light';
   const visibleNodes: any[] = [];
   const representatives: Map<any, any> = new Map();
   const moduleNodes: Map<any, any> = new Map();
-  const focusedNodes = focusedNodeId ? new Set([
-    focusedNodeId, ...getUpstreamNodes(focusedNodeId), ...getDownstreamNodes(focusedNodeId)
+  // A node the user picked wins over the one Auto highlight follows.
+  const autoNodeId = !focusedNodeId && currentViewMode === 'highlight' ? autoHighlightNode(currentStep) : null;
+  const focusId = focusedNodeId || autoNodeId;
+  const focusedNodes = focusId ? new Set([
+    focusId, ...getUpstreamNodes(focusId), ...getDownstreamNodes(focusId)
   ]) : null;
   const clearBtn = (document.getElementById('btn-clear-selection') as any);
   if (clearBtn) clearBtn.hidden = !focusedNodeId;
@@ -2406,35 +2258,8 @@ function renderGraph() {
     } else if (related) edgeKeys.get(key).related = true;
   });
 
-  const overview = nodes.length >= LARGE_GRAPH_NODE_COUNT;
-  svg.classList.toggle('is-overview', overview);
-  const ranks = overview ? new Map() : dependencyRanks(nodes, edges);
-  const colWidth = 350, rowHeight = 92, nodeWidth = 280, nodeHeight = 64;
-  const linkedIds = new Set(edges.flatMap((e: any) => [e.from, e.to]));
-  const layoutBand = (members: ReactlogNode[], top: number) => {
-    const grid = (items: ReactlogNode[], firstRow: number) => {
-      const columns = Math.ceil(Math.sqrt(items.length * 1.65 * rowHeight / colWidth));
-      const ordered = items.slice().sort((a, b) =>
-        ALL_ROLES.indexOf(nodeRoleKey(a)) - ALL_ROLES.indexOf(nodeRoleKey(b))
-      );
-      return {
-        rows: firstRow + Math.ceil(items.length / columns),
-        positions: Object.fromEntries(ordered.map((node, index) => [node.id, {
-          x: 150 + (index % columns) * colWidth,
-          y: top + 40 + (firstRow + Math.floor(index / columns)) * rowHeight,
-        }])),
-      };
-    };
-    if (overview) return grid(members, 0);
-    // Many nodes with no visible edge would all rank first and form one tall
-    // column, so wrap them into a grid under the connected part.
-    const loose = members.filter((n) => !linkedIds.has(n.id));
-    if (loose.length <= MAX_LOOSE_COLUMN) return arrangeGraphBand(members, edges, ranks, top, colWidth, rowHeight);
-    const linked = members.filter((n) => linkedIds.has(n.id));
-    const main = linked.length ? arrangeGraphBand(linked, edges, ranks, top, colWidth, rowHeight) : { positions: {}, rows: 0 };
-    const rest = grid(loose, main.rows);
-    return { rows: rest.rows, positions: { ...main.positions, ...rest.positions } };
-  };
+  svg.classList.toggle('is-overview', nodes.length >= LARGE_GRAPH_NODE_COUNT);
+  const nodeWidth = 280, nodeHeight = 64;
   const pos: Record<string, any> = {};
   const totalNodesByModule: Map<any, any> = new Map();
   (reactlogData.nodes || []).forEach((n: any) => {
@@ -2444,51 +2269,27 @@ function renderGraph() {
 
   const autoGroupNames = new Set((reactlogData.nodes || []).map((n: any) => n.group).filter(Boolean));
   const bands: Map<any, any> = new Map();
-  nodes.forEach((n: any) => { const key = n.type === 'module' ? '' : nodeGroup(n); if (!bands.has(key)) bands.set(key, []); bands.get(key).push(n); });
-  const hasAppBand = bands.has('');
-  const hasNamedModules = [...bands.keys()].some((name: any) => name !== '');
-  const placedBands: any[] = [];
-  let top = 70;
-  if (hasAppBand && hasNamedModules) {
-    const appMembers = bands.get('');
-    const appLayout = layoutBand(appMembers, 70);
-    Object.assign(pos, appLayout.positions);
-    const appLeft = Math.min(...appMembers.map((n: any) => pos[n.id].x)) - nodeWidth / 2 - 20;
-    const appRight = Math.max(appLeft + 320, Math.max(...appMembers.map((n: any) => pos[n.id].x)) + nodeWidth / 2 + 20);
-    const appHeight = appLayout.rows * rowHeight + 20;
-    let modMinX = Infinity;
-    for (const [name, members] of bands) {
-      if (!name) continue;
-      const layout = layoutBand(members, top);
-      Object.assign(pos, layout.positions);
-      members.forEach((n: any) => { if (pos[n.id].x < modMinX) modMinX = pos[n.id].x; });
-      placedBands.push({ name, members, rows: layout.rows, top });
-      top += layout.rows * rowHeight + 75;
-    }
-    const modShiftX = (appRight + 140) - (modMinX - nodeWidth / 2 - 20);
-    placedBands.forEach((b: any) => b.members.forEach((n: any) => { pos[n.id].x += modShiftX; }));
-    const modSpan = (top - 75 + 20 - 28) - (70 - 28);
-    const appShiftY = Math.max(0, Math.round((modSpan - appHeight) / 2));
-    appMembers.forEach((n: any) => { pos[n.id].y += appShiftY; });
-    placedBands.unshift({ name: '', members: appMembers, rows: appLayout.rows, top: 70 + appShiftY });
-  } else {
-    for (const [name, members] of bands) {
-      const layout = layoutBand(members, top);
-      Object.assign(pos, layout.positions);
-      placedBands.push({ name, members, rows: layout.rows, top });
-      top += layout.rows * rowHeight + 75;
-    }
-  }
+  const ordered = nodes.slice().sort((a: any, b: any) =>
+    ALL_ROLES.indexOf(nodeRoleKey(a)) - ALL_ROLES.indexOf(nodeRoleKey(b))
+  );
+  ordered.forEach((n: any) => { const key = n.type === 'module' ? '' : nodeGroup(n); if (!bands.has(key)) bands.set(key, []); bands.get(key).push(n); });
+  const layout = cachedLayout(
+    ordered.map((n: any) => ({ id: n.id, box: n.type === 'module' ? '' : nodeGroup(n) })), edges, { width: nodeWidth, height: nodeHeight }
+  );
+  // Leave room above and to the left, as the graph has always had.
+  layout.positions.forEach((p, id) => { pos[id] = { x: p.x + 50, y: p.y + 78 }; });
+  const routes = layout.routes;
+  const placedBands = [...bands].map(([name, members]: any) => ({ name, members, rect: layout.boxes.get(name)! }))
+    .sort((a: any, b: any) => Number(Boolean(a.name)) - Number(Boolean(b.name)));
   nodes.forEach((n: any) => {
     if (pos[n.id]) {
       pos[n.id].nodeType = n.type;
       pos[n.id].nodeRole = n.role || n.type;
     }
   });
-  for (const { name, members, rows, top: bandTop } of placedBands) {
+  for (const { name, members, rect: frame } of placedBands) {
     {
-      const left = Math.min(...members.map((n: any) => pos[n.id].x)) - nodeWidth / 2 - 20;
-      const right = Math.max(...members.map((n: any) => pos[n.id].x)) + nodeWidth / 2 + 20;
+      const left = frame.x + 50, right = left + frame.width, bandTop = frame.y + 78 + 28;
       const box = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       const dimmed = focusedNodes && !members.some((n: any) => focusedNodes.has(n.id));
       box.setAttribute('class', String((name ? 'module-box' : 'app-box') + (dimmed ? ' is-dimmed' : '')));
@@ -2496,7 +2297,7 @@ function renderGraph() {
         box.setAttribute('data-module', String(name));
         box.setAttribute('tabindex', '0');
         box.setAttribute('role', 'region');
-        box.setAttribute('aria-label', `${autoGroupNames.has(name) ? 'Group' : 'Module'} ${name}`);
+        box.setAttribute('aria-label', `Module ${name}`);
         box.onkeydown = (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleModule(name); } };
       }
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -2506,14 +2307,15 @@ function renderGraph() {
         : `${members.length} node${members.length === 1 ? '' : 's'}`;
       rect.setAttribute('x', String(left));
       rect.setAttribute('y', String(bandTop - 28));
-      rect.setAttribute('width', String(Math.max(320, right - left)));
-      rect.setAttribute('height', String(rows * rowHeight + 20));
+      rect.setAttribute('width', String(right - left));
+      rect.setAttribute('height', String(frame.height));
       rect.setAttribute('rx', '12');
       rect.setAttribute('fill', String(isLight ? '#e0f2fe66' : '#17314b55'));
       rect.setAttribute('stroke', String(isLight ? '#3b6b91' : '#5b82a6'));
       rect.setAttribute('stroke-dasharray', '5 4');
       rect.onclick = (e: any) => e.stopPropagation();
       box.appendChild(rect);
+      svg.appendChild(box);
 
       if (name) {
         const headerBtn = document.createElementNS('http://www.w3.org/2000/svg', 'g');
@@ -2522,8 +2324,9 @@ function renderGraph() {
         headerBtn.setAttribute('role', 'button');
         headerBtn.setAttribute('aria-expanded', 'true');
         headerBtn.setAttribute('aria-label', `Collapse module ${name}`);
-        headerBtn.onclick = (e: any) => { e.stopPropagation(); toggleModule(name); };
-        headerBtn.ondblclick = (e: any) => { e.stopPropagation(); toggleModule(name); };
+        headerBtn.appendChild(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'title'), { textContent: `Module ${name}. Double-click to filter to it.` }));
+        headerBtn.onclick = (e: any) => e.stopPropagation();
+        headerBtn.ondblclick = (e: any) => { e.stopPropagation(); filterToModule(name); };
         headerBtn.onkeydown = (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleModule(name); } };
 
         const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
@@ -2531,36 +2334,22 @@ function renderGraph() {
         label.setAttribute('y', String(bandTop - 8));
         label.setAttribute('fill', String(isLight ? '#315575' : '#a4c7e7'));
         label.setAttribute('font-size', '12');
-        label.innerHTML = (autoGroupNames.has(name) ? 'Group ' : '') + nodeLabelHTML({ label: name, module: name }, true) + escapeHTML(` · ${countText} · click to collapse`);
+        label.innerHTML = (autoGroupNames.has(name) ? 'Module ' : '') + nodeLabelHTML({ label: name, module: name }, true) + escapeHTML(` · ${countText}`);
         headerBtn.appendChild(label);
 
+        box.appendChild(headerBtn);
         const textWidth = (label.getComputedTextLength && label.getComputedTextLength()) || (name.length * 8 + 190);
-        const iconX = left + 14 + textWidth + 8;
+        const iconX = left + 14 + textWidth + 6;
         const iconY = bandTop - 19;
 
+        // Arrows pointing inward: the only control that closes the module.
         const iconG = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-        iconG.setAttribute('class', 'module-collapse-icon');
-        iconG.setAttribute('transform', `translate(${iconX}, ${iconY})`);
-        iconG.setAttribute('aria-hidden', 'true');
-
-        const iconBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-        iconBg.setAttribute('width', '16');
-        iconBg.setAttribute('height', '16');
-        iconBg.setAttribute('rx', '3');
-        iconBg.setAttribute('fill', String(isLight ? '#e2e8f0' : '#1e293b'));
-        iconBg.setAttribute('stroke', String(isLight ? '#94a3b8' : '#475569'));
-        iconBg.setAttribute('stroke-width', '1');
-        iconG.appendChild(iconBg);
-
-        const iconPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        iconPath.setAttribute('d', 'M3.5 6.5h3v-3M3.5 3.5l3 3M12.5 9.5h-3v3M12.5 12.5l-3-3');
-        iconPath.setAttribute('fill', 'none');
-        iconPath.setAttribute('stroke', String(isLight ? '#0284c7' : '#38bdf8'));
-        iconPath.setAttribute('stroke-width', '1.5');
-        iconPath.setAttribute('stroke-linecap', 'round');
-        iconPath.setAttribute('stroke-linejoin', 'round');
-        iconG.appendChild(iconPath);
-
+        iconG.setAttribute('class', 'module-toggle-icon');
+        iconG.setAttribute('transform', `translate(${iconX - 2}, ${iconY - 4})`);
+        iconG.innerHTML = '<rect width="24" height="24" rx="5"/><path d="M6.5 10.5h4v-4M6.5 6.5l4 4M17.5 13.5h-4v4M17.5 17.5l-4-4"/>'
+          + `<title>Collapse ${escapeHTML(name)}</title>`;
+        iconG.onclick = (e: any) => { e.stopPropagation(); toggleModule(name); };
+        iconG.ondblclick = (e: any) => e.stopPropagation();
         headerBtn.appendChild(iconG);
 
         const hitRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
@@ -2571,8 +2360,6 @@ function renderGraph() {
         hitRect.setAttribute('fill', 'transparent');
         hitRect.setAttribute('class', 'module-header-hit');
         headerBtn.insertBefore(hitRect, label);
-
-        box.appendChild(headerBtn);
       } else {
         const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         label.setAttribute('x', String(left + 14));
@@ -2582,7 +2369,6 @@ function renderGraph() {
         label.textContent = escapeHTML(`App · ${countText}`);
         box.appendChild(label);
       }
-      svg.appendChild(box);
     }
   }
 
@@ -2611,10 +2397,7 @@ function renderGraph() {
         : (isInvalidatedEdge || (activeEvent.node_id === e.to && (activeEvent.event === 'dependsOn' || activeEvent.event === 'propagate' || activeEvent.action === 'dependsOn'))));
 
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      const direction = p2.x >= p1.x ? 1 : -1;
-      const d = overview
-        ? `M ${p1.x + direction * nodeWidth / 2} ${p1.y} L ${p2.x - direction * nodeWidth / 2} ${p2.y}`
-        : graphEdgePath(e, pos, nodeWidth, nodeHeight, edges);
+      const d = edgePath(routes.get(edgeKey(e.from, e.to)) || [p1, p2]);
       path.setAttribute('d', String(d));
       path.setAttribute('fill', 'none');
       path.setAttribute('stroke-linecap', 'butt');
@@ -2622,7 +2405,7 @@ function renderGraph() {
       path.setAttribute('data-from', String(e.from));
       path.setAttribute('data-to', String(e.to));
       path.setAttribute('data-active', String(isEdgeActive ? 'true' : 'false'));
-      const isConnected = focusedNodeId && e.related;
+      const isConnected = focusId && e.related;
       path.setAttribute('class', 'graph-edge' + (e.isolated ? ' is-isolated' : '') + (e.inactive ? ' is-inactive' : '') + (isConnected ? ' is-connected' : '') + (!e.related ? ' is-dimmed' : ''));
       const edgeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title');
       const fromLabel = nodeDisplayName(e.from);
@@ -2646,7 +2429,8 @@ function renderGraph() {
     const p = pos[n.id] || { x: 200, y: 200 };
     const isActive = activeNodeId === n.id || (n.members || []).includes(activeNodeId);
     const isSelected = selectedNodeId === n.id || (n.members || []).includes(selectedNodeId);
-    const isConnected = focusedNodeId && focusedNodes && (n.members || [n.id]).some((id: any) => focusedNodes.has(id)) && !isSelected;
+    const isConnected = focusId && focusedNodes && (n.members || [n.id]).some((id: any) => focusedNodes.has(id)) && !isSelected;
+    const isHighlighted = Boolean(autoNodeId) && (n.members || [n.id]).includes(autoNodeId);
     const isExecuted = (n.members || []).some((id: any) => executedInBurst.has(id)) || executedInBurst.has(n.id) || (n.id.startsWith('input:') && executedInBurst.has(n.id.replace('input:', '')));
     const isInvalidated = (activeEvent.action === 'invalidate' || activeEvent.action === 'invalidateStart' || activeEvent.semantic_state === 'invalidated') &&
       ((activeEvent.invalidated_node_ids && activeEvent.invalidated_node_ids.includes(n.id)) || activeNodeId === n.id);
@@ -2655,22 +2439,24 @@ function renderGraph() {
     const isClientData = isClientDataNode(n);
 
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    g.setAttribute('class', 'graph-node' + (isSelected ? ' is-selected' : '') + (isConnected ? ' is-connected' : '') + (isActive ? ' is-active' : '') + (isExecuted ? ' is-executed' : '') + (isDimmed ? ' is-dimmed' : '') + (isInvalidated ? ' is-invalidated' : '') + (isClientData ? ' is-clientdata' : ''));
+    g.setAttribute('class', 'graph-node' + (isSelected ? ' is-selected' : '') + (isConnected ? ' is-connected' : '') + (isHighlighted ? ' is-highlighted' : '') + (isActive ? ' is-active' : '') + (isExecuted ? ' is-executed' : '') + (isDimmed ? ' is-dimmed' : '') + (isInvalidated ? ' is-invalidated' : '') + (isClientData ? ' is-clientdata' : ''));
     g.setAttribute('data-id', String(n.id));
     g.setAttribute('data-role', String(n.role));
-    const state = replay.states.get(n.id) || 'ready';
+    const definedAt = nodeDefinitionSteps.get(n.id);
+    const isGhost = definedAt !== undefined && currentStep < definedAt;
+    const state = isGhost ? 'ghost' : (replay.states.get(n.id) || 'ready');
     g.setAttribute('data-state', String(state));
     g.setAttribute('aria-pressed', String(isSelected));
     g.style.setProperty('--node-selection-stroke', isLight ? '#0f172a' : '#ffffff');
     g.setAttribute('data-active', String(isActive ? 'true' : 'false'));
     g.setAttribute('tabindex', '0');
     g.setAttribute('role', 'button');
-    g.setAttribute('aria-label', `${kind.label} ${nodeDisplayName(n)}, ${state}, line ${n.line || 'unknown'}`);
+    g.setAttribute('aria-label', `${kind.label} ${nodeDisplayName(n)}${isGhost ? '' : ', ' + state}, line ${n.line || 'unknown'}`);
 
     g.onclick = (e: any) => {
       e.stopPropagation();
       if (n.type === 'module') {
-        toggleModule(n.module);
+        if (e.detail >= 2) filterToModule(n.module);
         return;
       }
       if (e.detail >= 2) {
@@ -2682,7 +2468,7 @@ function renderGraph() {
     g.ondblclick = (e: any) => {
       e.stopPropagation();
       if (n.type === 'module') {
-        toggleModule(n.module);
+        filterToModule(n.module);
       } else {
         const term = n.label || n.name || n.id;
         const searchInput = (document.getElementById('search-input') as any);
@@ -2746,7 +2532,7 @@ function renderGraph() {
     text.setAttribute('font-weight', '700');
     text.innerHTML = graphNodeLabel(n);
     const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-    title.textContent = `${nodeDisplayName(n)} · ${state}${n.line ? ' · line ' + n.line : ''}`;
+    title.textContent = `${nodeDisplayName(n)}${isGhost ? '' : ' · ' + state}${n.line ? ' · line ' + n.line : ''}`;
     const duration = replay.calculationTimes.get(n.id);
     const showDuration = duration !== undefined && document.documentElement.dataset.calculationTime !== 'false';
     const timing = showDuration ? ` · ${formatDuration(duration)}` : '';
@@ -2763,8 +2549,21 @@ function renderGraph() {
     const modCountText = n.members && n.members.length < totalModNodes
       ? `${n.members.length}/${totalModNodes} nodes`
       : `${n.members ? n.members.length : 0} node${n.members && n.members.length === 1 ? '' : 's'}`;
-    subText.textContent = n.type === 'module' ? `${modCountText} · click to expand` : `${kind.label} · ${state}${timing}`;
+    const stateText = isGhost ? '' : ` · ${state}${timing}`;
+    subText.textContent = n.type === 'module' ? modCountText : kind.label + stateText;
     g.appendChild(subText);
+    if (n.type === 'module') {
+      title.textContent = `Module ${n.module}. Double-click to filter to it.`;
+      // Arrows pointing outward: the only control that opens the module.
+      const expand = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      expand.setAttribute('class', 'module-toggle-icon');
+      expand.setAttribute('transform', `translate(${p.x + nodeWidth / 2 - 28}, ${p.y - nodeHeight / 2 + 4})`);
+      expand.innerHTML = '<rect width="24" height="24" rx="5"/><path d="M13.5 6.5h4v4M17.5 6.5 13 11M10.5 17.5h-4v-4M6.5 17.5 11 13"/>'
+        + `<title>Expand ${escapeHTML(n.module)}</title>`;
+      expand.onclick = (e: any) => { e.stopPropagation(); toggleModule(n.module); };
+      expand.ondblclick = (e: any) => e.stopPropagation();
+      g.appendChild(expand);
+    }
 
     const execCount = execCounts.get(n.id) || 0;
     if (execCount > 1) {
@@ -2809,28 +2608,24 @@ function renderGraph() {
   });
 }
 
-function highlightDependencies(nodeId: any) {
-  if (focusedNodeId) return;
-  document.querySelectorAll('.graph-edge').forEach((edge: any) => {
-    const from = edge.getAttribute('data-from');
-    const to = edge.getAttribute('data-to');
-    if (from === nodeId || to === nodeId) {
-      edge.style.opacity = '1';
-      edge.style.stroke = 'var(--accent)';
-      edge.style.strokeWidth = '2.5px';
-    } else {
-      edge.style.opacity = '0.15';
+function highlightDependencies(nodeId: string | null) {
+  cancelAnimationFrame(hoverHighlightFrame);
+  // Crossing between nodes can fire both a leave and an enter before paint.
+  hoverHighlightFrame = requestAnimationFrame(() => {
+    const graph = document.getElementById('graph-content');
+    if (!graph || focusedNodeId || graph.querySelector('.graph-node.is-highlighted')) return;
+    graph.querySelectorAll('.is-hover-connected').forEach(edge => edge.classList.remove('is-hover-connected'));
+    if (nodeId !== null) {
+      const id = CSS.escape(nodeId);
+      graph.querySelectorAll(`.graph-edge[data-from="${id}"], .graph-edge[data-to="${id}"]`)
+        .forEach(edge => edge.classList.add('is-hover-connected'));
     }
+    graph.classList.toggle('has-hover-highlight', nodeId !== null);
   });
 }
 
 function resetHighlight() {
-  if (focusedNodeId) return;
-  document.querySelectorAll('.graph-edge').forEach((edge: any) => {
-    edge.style.removeProperty('opacity');
-    edge.style.removeProperty('stroke');
-    edge.style.removeProperty('stroke-width');
-  });
+  highlightDependencies(null);
 }
 
 function seekTo(step: any, fromVideo = false, mediaTime: any = null) {
@@ -3124,6 +2919,8 @@ function findVisibleStep(start: number, end: number, direction: 1 | -1): number 
   function hasVisibleActivity(step: number) {
     const event = events[step]!;
     if (!event.reactId && !event.invalidated_node_ids?.length) return false;
+    // Entering and leaving isolate() changes nothing on the graph.
+    if (event.action.startsWith('isolate')) return false;
 
     // Current-activity and stage filters are evaluated at the destination step.
     const scope = scopeByActivity ? getCurrentFlushIndex(step) : 0;
@@ -3195,6 +2992,8 @@ function nodeSearchScore(node: any, query: any) {
   if (moduleOnly) {
     const needle = query.slice(7).trim().toLowerCase();
     const module = String(nodeGroup(node) || '__root__').toLowerCase();
+    // A full module name selects that module alone, not others that contain it.
+    if (moduleNames.has(needle)) return module === needle ? 0 : Infinity;
     return !needle || module.includes(needle) ? 0 : Infinity;
   }
   const idOnly = query.startsWith('id:');
@@ -3287,6 +3086,21 @@ function handleSearch(q: any, isTyping = true) {
       ? `${matches.length} matches${matches.length > 50 ? ' · showing first 50' : ''}${selectedSearchNodeId ? ' · click checked item to clear' : ' · ↓ to select'}`
       : '0 matches. Try a node name or module:name. Press Escape to clear.';
     results.appendChild(summary);
+    const moduleQuery = dropdownQuery.startsWith('module:') || dropdownQuery.startsWith('id:') ? '' : dropdownQuery;
+    const moduleSizes: Map<string, number> = new Map();
+    (reactlogData.nodes || []).forEach((n: any) => { if (nodeGroup(n)) moduleSizes.set(nodeGroup(n), (moduleSizes.get(nodeGroup(n)) || 0) + 1); });
+    [...moduleSizes].filter(([name]) => moduleQuery && name.toLowerCase().includes(moduleQuery))
+      .sort(([a], [b]) => a.length - b.length).slice(0, 5).forEach(([name, size]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'search-option search-module';
+        button.setAttribute('role', 'option');
+        button.setAttribute('aria-selected', 'false');
+        button.innerHTML = '<span class="search-item-main"><span class="search-check" aria-hidden="true"></span><span><b>module: ' + escapeHTML(name) + '</b></span></span>'
+          + '<span style="color:var(--text-muted);font-size:0.68rem;flex-shrink:0;">' + size + ' node' + (size === 1 ? '' : 's') + '</span>';
+        button.onclick = () => filterToModule(name);
+        results.appendChild(button);
+      });
     matches.slice(0, 50).forEach(({node}: any) => {
       const isSelected = selectedSearchNodeId === node.id;
       const button = document.createElement('button');
@@ -3327,7 +3141,7 @@ function resetGraphView() {
   (document.getElementById('search-input') as any).value = '';
   closeSearchChoices();
   activeRoles = new Set(['source', 'conductor', 'observer', 'effect', 'output']);
-  if (currentViewMode === 'flush') setViewMode('full');
+  if (currentViewMode !== 'highlight') setViewMode('highlight');
   setPlaybackSpeed('step');
   refreshExploration();
   renderInspector();
@@ -3341,6 +3155,15 @@ function handleSearchKey(event: any) {
   const buttons: any[] = Array.from(results!.querySelectorAll('button'));
   if (event.key === 'Escape') {
     event.preventDefault();
+    event.stopPropagation();
+    // With nothing to clear, Escape closes the list first, then leaves the search box.
+    if (!input.value && !searchQuery) {
+      const open = !results.hidden;
+      // Focusing the box reopens the list, so close it afterwards.
+      if (open) input.focus(); else (document.activeElement as HTMLElement | null)?.blur();
+      closeSearchChoices();
+      return;
+    }
     input.value = '';
     handleSearch('');
     input.focus();
@@ -3358,14 +3181,38 @@ function handleSearchKey(event: any) {
 }
 
 function setupPanZoom() {
-  const svg = (document.getElementById('reactlog-svg') as any);
+  const svg = document.querySelector<SVGSVGElement>('#reactlog-svg');
   if (!svg) return;
   if (svg.dataset.panZoomBound) return;
   svg.dataset.panZoomBound = 'true';
   svg.addEventListener('mousedown', (e: any) => {
-    if (e.target.closest('.graph-node, .module-box')) return;
+    if (e.target.closest('.graph-node, .module-toggle-icon')) return;
     isPanning = true;
     startPan = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
+  });
+  // Nodes are drawn over their box, not inside it, so `:hover` on the box
+  // would flicker as the pointer crosses them. Compare positions instead.
+  let moduleHoverFrame = 0;
+  let hoveredModule: SVGGElement | undefined;
+  function setHoveredModule(box?: SVGGElement) {
+    if (hoveredModule === box) return;
+    hoveredModule?.classList.remove('is-hovered');
+    box?.classList.add('is-hovered');
+    hoveredModule = box;
+  }
+  svg.addEventListener('mousemove', ({ clientX, clientY }) => {
+    cancelAnimationFrame(moduleHoverFrame);
+    moduleHoverFrame = requestAnimationFrame(() => {
+      const box = Array.from(svg.querySelectorAll<SVGGElement>('.module-box')).find(module => {
+        const rect = module.firstElementChild!.getBoundingClientRect();
+        return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+      });
+      setHoveredModule(box);
+    });
+  });
+  svg.addEventListener('mouseleave', () => {
+    cancelAnimationFrame(moduleHoverFrame);
+    setHoveredModule();
   });
   window.addEventListener('mousemove', (e: any) => {
     if (!isPanning) return;
@@ -3547,6 +3394,15 @@ function normalizeReactlogData(loadedData: any): ReactlogData {
   }
 
   const isolateDepthBySession: Map<string, number> = new Map();
+  // Shiny puts a node's file and lines on its context, not on the node.
+  const contextSource: Map<string, { source_file: string; line: number; endLine: number }> = new Map();
+  rawEvents.forEach((item: any) => {
+    if (Array.isArray(item.srcref) && item.srcfile && item.ctxId) {
+      contextSource.set(item.ctxId, { source_file: String(item.srcfile), line: item.srcref[0], endLine: item.srcref[2] });
+    }
+    const node = nodesMap[item.reactId], source = contextSource.get(item.ctxId);
+    if (node && source && node.line === undefined && (item.action || item.event) === 'enter') Object.assign(node, source);
+  });
 
   rawEvents.forEach((item: any, rawIndex: number) => {
     const step = normEvents.length;
@@ -3705,7 +3561,6 @@ function loadReactlogObject(loadedData: any, title = "Reactlog") {
   const sourceSelect = document.querySelector<HTMLSelectElement>('#source-file-select')!;
   sourceSelect.replaceChildren();
   sourceSelect.hidden = true;
-  document.getElementById('source-tab')!.hidden = !Object.keys(normalized.sources || {}).length;
   showSidebarPanel('timeline');
   selectedSearchNodeId = null;
   activeBurstIndex = 0;
@@ -3801,6 +3656,13 @@ function setupAnchoredPopover(buttonId: any, popoverId: any) {
 document.addEventListener('keydown', (e: any) => {
   const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
   const isInput = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+  const searchInput = document.getElementById('search-input') as HTMLInputElement;
+  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !isInput)) {
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+    return;
+  }
 
   if (isInput) {
     if (e.target.id === 'scrubber-range' && !e.shiftKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -3851,6 +3713,13 @@ document.addEventListener('keydown', (e: any) => {
       e.preventDefault();
       return;
     }
+    // With a search: clear it and leave the cursor in the empty search box.
+    if (searchQuery || searchInput.value) {
+      clearSearchFilter();
+      searchInput.focus();
+      e.preventDefault();
+      return;
+    }
     if (selectedNodeId) {
       clearNodeSelection();
       e.preventDefault();
@@ -3861,6 +3730,7 @@ document.addEventListener('keydown', (e: any) => {
       e.preventDefault();
       return;
     }
+    (document.activeElement as HTMLElement | null)?.blur();
   }
 
   if ((e.shiftKey && e.key === 'ArrowLeft') || e.key === '[') {
@@ -3877,7 +3747,7 @@ document.addEventListener('keydown', (e: any) => {
     seekTimelineStop('mark', e.key === 'ArrowUp' ? -1 : 1);
   } else if (e.key === 'f' || e.key === 'F') {
     e.preventDefault();
-    setViewMode(currentViewMode === 'flush' ? 'full' : 'flush');
+    setViewMode(currentViewMode === 'flush' ? 'highlight' : 'flush');
   } else if (e.key === 'ArrowLeft' || e.key === 'h') {
     e.preventDefault();
     stepBack();
@@ -4021,10 +3891,6 @@ export {
   toggleSourceDrawer,
   selectNode,
   clearNodeSelection,
-  dependencyRanks,
-  arrangeGraphBand,
-  routeGraphEdge,
-  graphEdgePath,
   toggleModule,
   renderPlotPreview,
   getNodeExecutionCounts,
