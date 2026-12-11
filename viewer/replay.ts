@@ -6,6 +6,13 @@ export interface TraceEvent {
   readonly action: string;
   readonly reactId?: string | null;
   readonly depOnReactId?: string | null;
+  readonly type?: string;
+  readonly value?: unknown;
+  readonly isolate?: boolean;
+  readonly silentCancel?: boolean;
+  readonly cancelled?: boolean;
+  readonly reason?: string;
+  readonly propagatedFrom?: string;
   readonly error?: string;
   readonly time?: number;
   readonly time_sec?: number;
@@ -17,6 +24,7 @@ export interface TraceEvent {
 export interface ReactlogTrace {
   readonly trace_version: typeof TRACE_VERSION;
   readonly log: readonly TraceEvent[];
+  readonly sourceIds?: readonly string[];
 }
 
 export function checkTraceVersion(version: unknown) {
@@ -25,26 +33,64 @@ export function checkTraceVersion(version: unknown) {
   }
 }
 
-// Reports may contain an enriched event list for display. Translate legacy
-// aliases at this boundary so replay only reads the portable trace fields.
+const SOURCE_TYPES = new Set([
+  "input",
+  "reactiveval",
+  "reactivevalueskey",
+  "reactivevaluesnames",
+  "reactivevaluesaslist",
+  "reactivevaluesaslistall",
+]);
+
+function isSourceType(type?: string, id?: string | null) {
+  if (type && SOURCE_TYPES.has(type.toLowerCase())) return true;
+  return Boolean(id && (id.startsWith("input:") || id.startsWith("input$")));
+}
+
 export function traceForReplay(report: ReactlogData): ReactlogTrace {
   checkTraceVersion(report.trace_version);
   const events = report.events ?? report.log ?? report.entries ?? [];
+  const sourceIds = (report.nodes ?? [])
+    .filter(n => n.role === "source" || n.type === "input")
+    .map(n => n.id);
   return {
     trace_version: TRACE_VERSION,
+    sourceIds,
     log: events.map(event => ({
       ...event,
       action: event.action || event.event || "unknown",
       reactId: event.edge_to || event.node_id || event.reactId || event.id,
       depOnReactId: event.edge_from || event.dependsOn || event.depOnReactId,
+      type: event.type || event.node_type,
+      value: event.value,
+      isolate: event.isolate,
+      silentCancel: event.silentCancel,
+      cancelled: event.cancelled,
+      reason: event.reason,
+      propagatedFrom: event.propagatedFrom,
     })),
   };
 }
 
-type NodeState = "calculating" | "invalidating" | "invalidated" | "ready" | "frozen" | "error";
+type NodeState = "calculating" | "invalidating" | "invalidated" | "ready" | "frozen" | "error" | "cancelled";
 
-export function reactiveEventState(action?: string, error?: unknown): NodeState | null {
+export function isSilentCancelEvent(
+  action?: string,
+  event?: { silentCancel?: boolean; cancelled?: boolean }
+): boolean {
+  return (
+    action === "silentCancel" ||
+    action === "reqCancel" ||
+    action === "earlyReturn" ||
+    Boolean(event?.silentCancel || event?.cancelled)
+  );
+}
+
+export function reactiveEventState(action?: string, error?: unknown, silentCancel?: boolean): NodeState | null {
   if (typeof error === "string" || action === "outputError") return "error";
+  if (silentCancel || action === "silentCancel" || action === "reqCancel" || action === "earlyReturn") {
+    return "cancelled";
+  }
   switch (action) {
     case "enter":
     case "execStart":
@@ -79,25 +125,88 @@ function dependencyKey(event: TraceEvent): string | undefined {
   }
 }
 
-// Step is the inclusive, zero-based index of the last event to apply.
+function addToMapSet(map: Map<string, Set<string>>, key: string, value: string) {
+  let set = map.get(key);
+  if (!set) {
+    set = new Set();
+    map.set(key, set);
+  }
+  set.add(value);
+}
+
+export interface CancelInfo {
+  readonly origin: boolean;
+  readonly cause?: string;
+  readonly reason?: string;
+}
+
 export function replayGraph(trace: ReactlogTrace, step: number) {
   checkTraceVersion(trace.trace_version);
   const states = new Map<string, NodeState>();
   const starts = new Map<string, number>();
   const calculationTimes = new Map<string, number>();
+  const values = new Map<string, string>();
+  const cancelledInfo = new Map<string, CancelInfo>();
   const frozen = new Set<string>();
-  const inactiveEdges = new Set<string>();
+  const sourceNodes = new Set<string>(trace.sourceIds ?? []);
+  const allEdges = new Set<string>();
+  const persistentEdges = new Map<string, Set<string>>();
+  const isolatedEdgeContexts = new Map<string, Set<string>>();
+  const isolatedByCtx = new Map<string, Set<string>>();
+  const isolatedByTarget = new Map<string, Set<string>>();
+  const upstreamByTarget = new Map<string, Set<string>>();
+  const isolateDepth = new Map<string, number>();
+  const nodeIsolateCount = new Map<string, number>();
 
   for (const event of trace.log) {
+    if (event.reactId && isSourceType(event.type, event.reactId)) {
+      sourceNodes.add(event.reactId);
+    }
     if (event.action === "dependsOn") {
       const edge = dependencyKey(event);
-      if (edge) inactiveEdges.add(edge);
+      if (edge) allEdges.add(edge);
     }
   }
 
   for (let i = 0; i <= step && i < trace.log.length; i++) {
     const event = trace.log[i]!;
     const { action, reactId } = event;
+    const sessKey = JSON.stringify([event.session ?? null, "__session__"]);
+    const nodeKey = JSON.stringify([event.session ?? null, reactId ?? "__session__"]);
+    const ctxKey = event.ctxId !== undefined
+      ? JSON.stringify([event.session ?? null, event.ctxId])
+      : "__default__";
+    if (action === "isolateEnter") {
+      isolateDepth.set(nodeKey, (isolateDepth.get(nodeKey) ?? 0) + 1);
+      if (reactId) nodeIsolateCount.set(reactId, (nodeIsolateCount.get(reactId) ?? 0) + 1);
+    } else if (action === "isolateExit") {
+      isolateDepth.set(nodeKey, Math.max(0, (isolateDepth.get(nodeKey) ?? 0) - 1));
+      if (reactId) {
+        const nextCount = Math.max(0, (nodeIsolateCount.get(reactId) ?? 0) - 1);
+        if (nextCount === 0) nodeIsolateCount.delete(reactId);
+        else nodeIsolateCount.set(reactId, nextCount);
+      }
+      if (event.ctxId !== undefined) {
+        const edges = isolatedByCtx.get(ctxKey);
+        if (edges) {
+          for (const edge of edges) isolatedEdgeContexts.get(edge)?.delete(ctxKey);
+          isolatedByCtx.delete(ctxKey);
+        }
+      } else if (reactId) {
+        const edges = isolatedByTarget.get(reactId);
+        if (edges) {
+          for (const edge of edges) isolatedEdgeContexts.get(edge)?.clear();
+          isolatedByTarget.delete(reactId);
+        }
+      } else {
+        const edges = isolatedByCtx.get("__default__");
+        if (edges) {
+          for (const edge of edges) isolatedEdgeContexts.get(edge)?.delete("__default__");
+          isolatedByCtx.delete("__default__");
+        }
+      }
+    }
+
     const time = event.time_sec ?? event.time;
     if (reactId && time !== undefined && (action === "enter" || action === "exit")) {
       const context = JSON.stringify([event.session, reactId, event.ctxId]);
@@ -110,14 +219,48 @@ export function replayGraph(trace: ReactlogTrace, step: number) {
         starts.delete(context);
       }
     }
-    const state = reactiveEventState(action, event.error);
+
+    if (
+      reactId &&
+      event.value !== undefined &&
+      event.value !== null &&
+      (action === "define" || action === "valueChange" || action === "inputChange" || action === "assumeValue")
+    ) {
+      values.set(reactId, String(event.value).trim());
+    }
+
+    const state = reactiveEventState(action, event.error, isSilentCancelEvent(action, event));
     if (state) {
       for (const target of event.invalidated_node_ids ?? [reactId]) {
         if (!target) continue;
-        if (state === "invalidating" || state === "invalidated") calculationTimes.delete(target);
-        // Output observers can exit normally after handling a renderer error.
-        if (action === "exit" && state === "ready" && states.get(target) === "error") continue;
-        states.set(target, state);
+        if (state === "cancelled" && sourceNodes.has(target)) continue;
+        const resolved = (action === "define" || action === "invalidateEnd") && sourceNodes.has(target)
+          ? "ready"
+          : state;
+        if (resolved === "invalidating" || resolved === "invalidated" || resolved === "cancelled") {
+          calculationTimes.delete(target);
+        }
+        const prev = states.get(target);
+        if (action === "exit" && resolved === "ready" && (prev === "error" || prev === "cancelled")) continue;
+        states.set(target, resolved);
+        if (resolved === "cancelled") {
+          let cause = event.propagatedFrom;
+          if (!cause) {
+            for (const up of upstreamByTarget.get(target) ?? []) {
+              if (states.get(up) === "cancelled") {
+                cause = up;
+                break;
+              }
+            }
+          }
+          cancelledInfo.set(target, {
+            origin: !cause,
+            cause,
+            reason: event.reason ?? (!cause ? "req(FALSE)" : undefined),
+          });
+        } else {
+          cancelledInfo.delete(target);
+        }
       }
     }
     if (reactId && action === "freeze") frozen.add(reactId);
@@ -125,13 +268,62 @@ export function replayGraph(trace: ReactlogTrace, step: number) {
     if (action === "dependsOnRemove" || action === "dependsOn") {
       const edge = dependencyKey(event);
       if (!edge) continue;
-      if (action === "dependsOnRemove") inactiveEdges.add(edge);
-      else inactiveEdges.delete(edge);
+      if (action === "dependsOnRemove") {
+        if (event.ctxId !== undefined) {
+          isolatedEdgeContexts.get(edge)?.delete(ctxKey);
+          persistentEdges.get(edge)?.delete(ctxKey);
+        } else if (event.isolate || (isolatedEdgeContexts.get(edge)?.size ?? 0) > 0) {
+          isolatedEdgeContexts.get(edge)?.clear();
+        } else {
+          persistentEdges.get(edge)?.clear();
+        }
+      } else {
+        const isIsolated = Boolean(
+          event.isolate ||
+          (isolateDepth.get(nodeKey) ?? 0) > 0 ||
+          (isolateDepth.get(sessKey) ?? 0) > 0
+        );
+        if (event.depOnReactId && reactId) {
+          addToMapSet(upstreamByTarget, reactId, event.depOnReactId);
+        }
+        if (isIsolated) {
+          addToMapSet(isolatedEdgeContexts, edge, ctxKey);
+          addToMapSet(isolatedByCtx, ctxKey, edge);
+          if (reactId) addToMapSet(isolatedByTarget, reactId, edge);
+        } else {
+          addToMapSet(persistentEdges, edge, ctxKey);
+        }
+      }
     }
   }
 
+  const inactiveEdges = new Set<string>();
+  const isolatedEdges = new Set<string>();
+  const persistentActiveEdges = new Set<string>();
+  for (const edge of allEdges) {
+    const hasPersistent = (persistentEdges.get(edge)?.size ?? 0) > 0;
+    const hasIsolated = (isolatedEdgeContexts.get(edge)?.size ?? 0) > 0;
+    if (hasPersistent) persistentActiveEdges.add(edge);
+    if (hasIsolated) isolatedEdges.add(edge);
+    if (!hasPersistent && !hasIsolated) inactiveEdges.add(edge);
+  }
+
+  const isolatedNodes = new Set<string>();
+  for (const [id, count] of nodeIsolateCount) {
+    if (count > 0) isolatedNodes.add(id);
+  }
+
   for (const id of frozen) states.set(id, "frozen");
-  return { states, inactiveEdges, calculationTimes };
+  return {
+    states,
+    inactiveEdges,
+    isolatedEdges,
+    persistentActiveEdges,
+    isolatedNodes,
+    calculationTimes,
+    values,
+    cancelledInfo,
+  };
 }
 
 const GENERIC_NAME_TOKENS = new Set(["ui", "dl", "modal", "help"]);

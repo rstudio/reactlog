@@ -94,3 +94,152 @@ test("lays many inputs of one node out as a grid, not one tall column", () => {
   assert.equal(spots.size, ids.length);
   assert.equal(layout.routes.size, edges.length);
 });
+
+test("keeps input nodes ready on define and invalidateEnd while calcs stay invalidated", () => {
+  const trace = traceForReplay({
+    log: [
+      { action: "define", reactId: "in1", type: "reactiveValuesKey", label: "input$x", value: " int 6" },
+      { action: "define", reactId: "calc1", type: "observable", label: "doubled" },
+      { action: "valueChange", reactId: "in1", value: " int 7" },
+      { action: "invalidateStart", reactId: "in1" },
+      { action: "invalidateStart", reactId: "calc1" },
+      { action: "invalidateEnd", reactId: "in1" },
+      { action: "invalidateEnd", reactId: "calc1" },
+    ],
+  });
+  const atDefine = replayGraph(trace, 1);
+  assert.equal(atDefine.states.get("in1"), "ready");
+  assert.equal(atDefine.states.get("calc1"), "invalidated");
+  assert.equal(atDefine.values.get("in1"), "int 6");
+
+  const atInvalStart = replayGraph(trace, 4);
+  assert.equal(atInvalStart.states.get("in1"), "invalidating");
+  assert.equal(atInvalStart.states.get("calc1"), "invalidating");
+  assert.equal(atInvalStart.values.get("in1"), "int 7");
+
+  const atInvalEnd = replayGraph(trace, 6);
+  assert.equal(atInvalEnd.states.get("in1"), "ready");
+  assert.equal(atInvalEnd.states.get("calc1"), "invalidated");
+});
+
+test("tracks multi-context active edges and per-step isolated edges", () => {
+  const trace = traceForReplay({
+    log: [
+      { action: "dependsOn", reactId: "calc", depOnReactId: "in1", ctxId: "ctx1" },
+      { action: "isolateEnter", reactId: "calc", ctxId: "ctx2" },
+      { action: "dependsOn", reactId: "calc", depOnReactId: "in1", ctxId: "ctx2" },
+      { action: "isolateExit", reactId: "calc", ctxId: "ctx2" },
+      { action: "dependsOnRemove", reactId: "calc", depOnReactId: "in1", ctxId: "ctx2" },
+      { action: "dependsOnRemove", reactId: "calc", depOnReactId: "in1", ctxId: "ctx1" },
+    ],
+  });
+  const edge = JSON.stringify(["in1", "calc"]);
+
+  const step0 = replayGraph(trace, 0);
+  assert.equal(step0.inactiveEdges.has(edge), false);
+  assert.equal(step0.persistentActiveEdges.has(edge), true);
+  assert.equal(step0.isolatedEdges.has(edge), false);
+
+  const step2 = replayGraph(trace, 2);
+  assert.equal(step2.inactiveEdges.has(edge), false);
+  assert.equal(step2.persistentActiveEdges.has(edge), true);
+  assert.equal(step2.isolatedEdges.has(edge), true);
+  assert.equal(step2.isolatedNodes.has("calc"), true);
+
+  const step3 = replayGraph(trace, 3);
+  assert.equal(step3.inactiveEdges.has(edge), false);
+  assert.equal(step3.persistentActiveEdges.has(edge), true);
+  assert.equal(step3.isolatedEdges.has(edge), false);
+  assert.equal(step3.isolatedNodes.has("calc"), false);
+
+  const step5 = replayGraph(trace, 5);
+  assert.equal(step5.inactiveEdges.has(edge), true);
+  assert.equal(step5.persistentActiveEdges.has(edge), false);
+  assert.equal(step5.isolatedEdges.has(edge), false);
+
+  const isoOnlyTrace = traceForReplay({
+    log: [
+      { action: "isolateEnter", reactId: "calc", ctxId: "ctx1" },
+      { action: "dependsOn", reactId: "calc", depOnReactId: "in1", ctxId: "ctx1" },
+      { action: "isolateExit", reactId: "calc", ctxId: "ctx1" },
+    ],
+  });
+  const whileIsolated = replayGraph(isoOnlyTrace, 1);
+  assert.equal(whileIsolated.inactiveEdges.has(edge), false);
+  assert.equal(whileIsolated.isolatedEdges.has(edge), true);
+  assert.equal(whileIsolated.isolatedNodes.has("calc"), true);
+  const afterExit = replayGraph(isoOnlyTrace, 2);
+  assert.equal(afterExit.inactiveEdges.has(edge), true);
+  assert.equal(afterExit.isolatedEdges.has(edge), false);
+  assert.equal(afterExit.isolatedNodes.has("calc"), false);
+});
+
+test("exiting isolate preserves persistent dependency on same pair without ctxId", () => {
+  const trace = traceForReplay({
+    log: [
+      { action: "dependsOn", reactId: "obs", depOnReactId: "src" },
+      { action: "isolateEnter", reactId: "obs" },
+      { action: "dependsOn", reactId: "obs", depOnReactId: "src" },
+      { action: "dependsOn", reactId: "obs", depOnReactId: "extra" },
+      { action: "isolateExit", reactId: "obs" },
+    ],
+  });
+  const realEdge = JSON.stringify(["src", "obs"]);
+  const tempEdge = JSON.stringify(["extra", "obs"]);
+
+  const inside = replayGraph(trace, 3);
+  assert.equal(inside.isolatedNodes.has("obs"), true);
+  assert.equal(inside.persistentActiveEdges.has(realEdge), true);
+  assert.equal(inside.isolatedEdges.has(realEdge), true);
+  assert.equal(inside.isolatedEdges.has(tempEdge), true);
+
+  const exited = replayGraph(trace, 4);
+  assert.equal(exited.isolatedNodes.has("obs"), false);
+  assert.equal(exited.persistentActiveEdges.has(realEdge), true);
+  assert.equal(exited.isolatedEdges.has(realEdge), false);
+  assert.equal(exited.inactiveEdges.has(realEdge), false);
+  assert.equal(exited.inactiveEdges.has(tempEdge), true);
+});
+
+test("tracks silent cancellation (req(FALSE)) for non-input nodes and propagation", () => {
+  const trace = traceForReplay({
+    log: [
+      { action: "define", reactId: "in1", type: "reactiveVal", label: "input$x" },
+      { action: "define", reactId: "calc1", type: "observable", label: "filtered" },
+      { action: "define", reactId: "out1", type: "observer", label: "output$tbl" },
+      { action: "dependsOn", reactId: "calc1", depOnReactId: "in1", ctxId: "c1" },
+      { action: "dependsOn", reactId: "out1", depOnReactId: "calc1", ctxId: "c2" },
+      { action: "silentCancel", reactId: "in1" },
+      { action: "enter", reactId: "calc1", ctxId: "c1" },
+      { action: "silentCancel", reactId: "calc1", reason: "req(FALSE)" },
+      { action: "exit", reactId: "calc1", ctxId: "c1" },
+      { action: "enter", reactId: "out1", ctxId: "c2" },
+      { action: "silentCancel", reactId: "out1" },
+      { action: "exit", reactId: "out1", ctxId: "c2" },
+      { action: "invalidateStart", reactId: "calc1" },
+      { action: "enter", reactId: "calc1", ctxId: "c3" },
+      { action: "exit", reactId: "calc1", ctxId: "c3" },
+    ],
+  });
+
+  const atCalcCancel = replayGraph(trace, 8);
+  assert.equal(atCalcCancel.states.get("in1"), "ready");
+  assert.equal(atCalcCancel.states.get("calc1"), "cancelled");
+  assert.deepEqual(atCalcCancel.cancelledInfo.get("calc1"), {
+    origin: true,
+    cause: undefined,
+    reason: "req(FALSE)",
+  });
+
+  const atOutPropagated = replayGraph(trace, 11);
+  assert.equal(atOutPropagated.states.get("out1"), "cancelled");
+  assert.deepEqual(atOutPropagated.cancelledInfo.get("out1"), {
+    origin: false,
+    cause: "calc1",
+    reason: undefined,
+  });
+
+  const atRecovery = replayGraph(trace, 14);
+  assert.equal(atRecovery.states.get("calc1"), "ready");
+  assert.equal(atRecovery.cancelledInfo.has("calc1"), false);
+});

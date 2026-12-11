@@ -286,9 +286,9 @@ def test_playback_visits_only_visible_graph_events(page: Page, speed: str) -> No
 @pytest.mark.parametrize(
     ("theme", "mark_color"),
     [
-        ("light", "rgb(118, 91, 0)"),
-        ("dark", "rgb(249, 223, 101)"),
-        ("auto", "rgb(118, 91, 0)"),
+        ("light", "rgb(138, 90, 0)"),
+        ("dark", "rgb(240, 228, 66)"),
+        ("auto", "rgb(138, 90, 0)"),
     ],
 )
 def test_timeline_user_mark_highlights_its_call_site(
@@ -654,3 +654,472 @@ def test_large_report_collapses_groups_inferred_from_names(page: Page) -> None:
     expect(page.locator("#search-input")).to_have_value("module:tool1")
     expect(page.locator("#filter-node-count")).to_have_text("4 of 201 nodes")
     expect(page.locator('.graph-node[data-id="out:tool1"]')).to_be_visible()
+
+
+def test_inputs_stay_ready_with_values_and_observers_keep_role(page: Page) -> None:
+    log = [
+        {
+            "action": "define",
+            "reactId": "r1$count",
+            "type": "reactiveValuesKey",
+            "label": "input$count",
+            "value": " int 6",
+            "session": "sess12345678",
+            "time": 100.0,
+        },
+        {
+            "action": "define",
+            "reactId": "r2",
+            "type": "observer",
+            "label": "observeEvent(input$count)",
+            "session": "sess12345678",
+            "time": 100.1,
+        },
+        {
+            "action": "dependsOn",
+            "reactId": "r2",
+            "depOnReactId": "r1$count",
+            "ctxId": "ctx1",
+            "session": "sess12345678",
+            "time": 100.2,
+        },
+        {
+            "action": "exit",
+            "reactId": "r2",
+            "ctxId": "ctx1",
+            "session": "sess12345678",
+            "time": 100.25,
+        },
+        {
+            "action": "idle",
+            "session": None,
+            "time": 100.3,
+        },
+        {
+            "action": "valueChange",
+            "reactId": "r1$count",
+            "value": " int 7",
+            "session": "sess12345678",
+            "time": 101.0,
+        },
+        {
+            "action": "invalidateStart",
+            "reactId": "r1$count",
+            "session": "sess12345678",
+            "time": 101.05,
+        },
+        {
+            "action": "invalidateEnd",
+            "reactId": "r1$count",
+            "session": "sess12345678",
+            "time": 101.1,
+        },
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    input_node = page.locator('.graph-node[data-id="r1$count"]')
+    obs_node = page.locator('.graph-node[data-id="r2"]')
+    expect(input_node).to_have_attribute("data-state", "ready")
+    expect(input_node).to_contain_text("int 6")
+    expect(obs_node).to_contain_text("Observer · ready")
+
+    scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    scrubber.fill("7")
+    expect(input_node).to_have_attribute("data-state", "ready")
+    expect(input_node).to_contain_text("int 7")
+    input_node.click()
+    page.locator("#btn-toggle-inspector").click()
+    expect(page.locator("#insp-value")).to_be_visible()
+    expect(page.locator("#insp-value")).to_have_text("Value: int 7")
+
+
+def test_stepping_lands_on_user_mark_skips_invalidate_end_and_keeps_invalidate_starts(
+    page: Page,
+) -> None:
+    log = [
+        {"action": "define", "reactId": "x", "type": "reactiveVal", "time": 0.0},
+        {"action": "define", "reactId": "c1", "type": "observable", "time": 0.1},
+        {"action": "define", "reactId": "c2", "type": "observable", "time": 0.2},
+        {"action": "idle", "time": 0.3},
+        {"action": "userMark", "label": "Mark A", "time": 0.4},
+        {"action": "invalidateStart", "reactId": "c1", "time": 0.5},
+        {"action": "invalidateStart", "reactId": "c2", "time": 0.6},
+        {"action": "invalidateEnd", "reactId": "c1", "time": 0.7},
+        {"action": "enter", "reactId": "c1", "time": 0.8},
+        {"action": "exit", "reactId": "c1", "time": 0.9},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    expect(scrubber).to_have_value("4")
+    page.locator("#btn-play").focus()
+    for step in ("5", "6", "8", "9"):
+        page.keyboard.press("ArrowRight")
+        expect(scrubber).to_have_value(step)
+    page.keyboard.press("ArrowLeft")
+    expect(scrubber).to_have_value("8")
+    page.keyboard.press("ArrowLeft")
+    expect(scrubber).to_have_value("6")
+    page.keyboard.press("ArrowLeft")
+    expect(scrubber).to_have_value("5")
+    page.keyboard.press("ArrowLeft")
+    expect(scrubber).to_have_value("4")
+
+
+def test_canvas_mouse_interactions_and_full_lineage_hover(page: Page) -> None:
+    data = {
+        "nodes": [
+            {"id": "a", "label": "input$a", "type": "input", "role": "source"},
+            {"id": "b", "label": "calc_b", "type": "calc", "role": "conductor"},
+            {"id": "c", "label": "output$c", "type": "output", "role": "observer"},
+            {"id": "d", "label": "output$d", "type": "output", "role": "observer"},
+        ],
+        "edges": [{"from": "a", "to": "b"}, {"from": "b", "to": "c"}],
+        "events": [
+            {"action": "invalidateStart", "reactId": "a", "time": 0.1},
+            {"action": "idle", "time": 0.2},
+        ],
+    }
+    page.set_content(format_reactlog_html(data, ""))
+    node_a = page.locator('.graph-node[data-id="a"]')
+    node_b = page.locator('.graph-node[data-id="b"]')
+    node_c = page.locator('.graph-node[data-id="c"]')
+    node_d = page.locator('.graph-node[data-id="d"]')
+
+    page.evaluate("""() => {
+        document.querySelector('.graph-node[data-id="c"]').dispatchEvent(new MouseEvent('mouseenter'));
+    }""")
+    expect(node_a).to_have_class(re.compile(r"is-hover-connected"))
+    expect(node_b).to_have_class(re.compile(r"is-hover-connected"))
+    expect(node_c).to_have_class(re.compile(r"is-hover-connected"))
+    expect(node_d).not_to_have_class(re.compile(r"is-hover-connected"))
+    page.evaluate("""() => {
+        document.querySelector('.graph-node[data-id="c"]').dispatchEvent(new MouseEvent('mouseleave'));
+    }""")
+
+    node_b.click()
+    expect(node_b).to_have_class(re.compile(r"is-selected"))
+    page.locator("#reactlog-svg").click(position={"x": 15, "y": 15})
+    expect(node_b).not_to_have_class(re.compile(r"is-selected"))
+
+    node_b.dblclick()
+    expect(page.locator("#search-input")).to_have_value("calc_b")
+    expect(page.locator(".graph-node")).to_have_count(3)
+    page.locator("#reactlog-svg").dblclick(position={"x": 15, "y": 15})
+    expect(page.locator("#search-input")).to_have_value("")
+    expect(page.locator(".graph-node")).to_have_count(4)
+
+
+def test_raw_json_panel_and_precise_time_session_display(
+    page: Page, tmp_path
+) -> None:
+    log = [
+        {
+            "action": "define",
+            "reactId": "x",
+            "type": "reactiveVal",
+            "label": "input$x",
+            "session": "abcdef1234567890",
+            "time": 1700000100.0,
+        },
+        {
+            "action": "valueChange",
+            "reactId": "x",
+            "value": "42",
+            "session": "abcdef1234567890",
+            "time": 1700000101.2345,
+        },
+        {"action": "idle", "session": None, "time": 1700000102.0},
+    ]
+    html = format_reactlog_html(load_reactlog_json(log), "")
+    page.set_content(html)
+    expect(page.locator("#trace-current-time")).to_have_text("2.0000s")
+    expect(page.locator("#session-display")).to_be_visible()
+    expect(page.locator("#session-display")).to_have_text("(Global)")
+
+    scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    scrubber.fill("1")
+    expect(page.locator("#trace-current-time")).to_have_text("1.2345s")
+    expect(page.locator("#session-display")).to_have_text("Session abcdef12…")
+
+    panel = page.locator("#raw-json-panel")
+    expect(panel).to_be_hidden()
+    page.locator("#btn-raw-json").click()
+    expect(panel).to_be_visible()
+    expect(page.locator("#raw-json-body")).to_contain_text('"action": "valueChange"')
+    expect(page.locator("#raw-json-meta")).to_contain_text("Step 1 · 1.2345s")
+
+    scrubber.fill("0")
+    expect(page.locator("#raw-json-body")).to_contain_text('"action": "define"')
+
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    page.keyboard.press("l")
+    expect(panel).to_be_visible()
+    expect(scrubber).to_have_value("0")
+    page.keyboard.press("l")
+    expect(panel).to_be_hidden()
+
+    for key in ("h", "j", "k", "Control+k", "Meta+k"):
+        page.keyboard.press(key)
+        expect(scrubber).to_have_value("0")
+        expect(page.locator("#search-input")).not_to_be_focused()
+
+    report_path = tmp_path / "test_mode.html"
+    report_path.write_text(html, encoding="utf-8")
+    page.goto(f"{report_path.as_uri()}?test=1")
+    expect(page.locator("#trace-current-time")).to_have_text("(shinytest)")
+    expect(page.locator("#session-display")).to_have_text("(shinytest)")
+
+
+def test_isolate_preserves_persistent_edge_and_dashes_node_frame(page: Page) -> None:
+    log = [
+        {"action": "define", "reactId": "src", "type": "reactiveVal", "label": "whales", "time": 0.0},
+        {"action": "define", "reactId": "extra", "type": "reactiveVal", "label": "ip_name", "time": 0.1},
+        {"action": "define", "reactId": "obs", "type": "observer", "label": "observeEvent(whales())", "time": 0.2},
+        {"action": "enter", "reactId": "obs", "ctxId": "ctx1", "time": 0.3},
+        {"action": "dependsOn", "reactId": "obs", "depOnReactId": "src", "ctxId": "ctx1", "time": 0.4},
+        {"action": "isolateEnter", "reactId": "obs", "ctxId": "ctx2", "time": 0.5},
+        {"action": "dependsOn", "reactId": "obs", "depOnReactId": "src", "ctxId": "ctx2", "time": 0.6},
+        {"action": "dependsOn", "reactId": "obs", "depOnReactId": "extra", "ctxId": "ctx2", "time": 0.7},
+        {"action": "isolateExit", "reactId": "obs", "ctxId": "ctx2", "time": 0.8},
+        {"action": "isolateInvalidateStart", "reactId": "obs", "ctxId": "ctx2", "time": 0.81},
+        {"action": "dependsOnRemove", "reactId": "obs", "depOnReactId": "src", "ctxId": "ctx2", "time": 0.82},
+        {"action": "dependsOnRemove", "reactId": "obs", "depOnReactId": "extra", "ctxId": "ctx2", "time": 0.83},
+        {"action": "isolateInvalidateEnd", "reactId": "obs", "ctxId": "ctx2", "time": 0.84},
+        {"action": "exit", "reactId": "obs", "ctxId": "ctx1", "time": 0.9},
+        {"action": "idle", "time": 1.0},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    scrubber = page.get_by_role("slider", name="Timeline step scrubber")
+    obs_node = page.locator('.graph-node[data-id="obs"]')
+    src_edges = page.locator('.graph-edge[data-from="src"][data-to="obs"]')
+    extra_edge = page.locator('.graph-edge[data-from="extra"][data-to="obs"]')
+
+    scrubber.fill("7")
+    expect(obs_node).to_have_class(re.compile(r"\bis-isolated\b"))
+    expect(obs_node).to_contain_text("isolated")
+    expect(src_edges).to_have_count(2)
+    expect(src_edges.nth(0)).not_to_have_class(re.compile(r"\bis-isolated\b"))
+    expect(src_edges.nth(1)).to_have_class(re.compile(r"\bis-isolated\b"))
+    expect(extra_edge).to_have_class(re.compile(r"\bis-isolated\b"))
+
+    scrubber.fill("8")
+    expect(obs_node).not_to_have_class(re.compile(r"\bis-isolated\b"))
+    expect(src_edges).to_have_count(1)
+    expect(src_edges.first).not_to_have_class(re.compile(r"\bis-isolated\b"))
+    expect(src_edges.first).not_to_have_class(re.compile(r"\bis-inactive\b"))
+    expect(extra_edge).to_have_class(re.compile(r"\bis-inactive\b"))
+
+
+def test_silent_cancel_early_return_state_and_propagation(page: Page) -> None:
+    log = [
+        {"action": "define", "reactId": "in1", "type": "reactiveVal", "label": "input$x", "time": 0.0},
+        {"action": "define", "reactId": "calc1", "type": "observable", "label": "filtered", "time": 0.1},
+        {"action": "define", "reactId": "out1", "type": "observer", "label": "output$tbl", "time": 0.2},
+        {"action": "dependsOn", "reactId": "calc1", "depOnReactId": "in1", "ctxId": "c1", "time": 0.3},
+        {"action": "dependsOn", "reactId": "out1", "depOnReactId": "calc1", "ctxId": "c2", "time": 0.4},
+        {"action": "enter", "reactId": "calc1", "ctxId": "c1", "time": 0.5},
+        {"action": "silentCancel", "reactId": "calc1", "reason": "req(FALSE)", "time": 0.6},
+        {"action": "exit", "reactId": "calc1", "ctxId": "c1", "time": 0.7},
+        {"action": "enter", "reactId": "out1", "ctxId": "c2", "time": 0.8},
+        {"action": "silentCancel", "reactId": "out1", "time": 0.9},
+        {"action": "exit", "reactId": "out1", "ctxId": "c2", "time": 1.0},
+        {"action": "idle", "time": 1.1},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    calc_node = page.locator('.graph-node[data-id="calc1"]')
+    out_node = page.locator('.graph-node[data-id="out1"]')
+
+    expect(calc_node).to_have_attribute("data-state", "cancelled")
+    expect(calc_node).to_have_attribute("data-cancel-kind", "origin")
+    expect(calc_node).to_contain_text("early return")
+    expect(calc_node.locator(".node-card")).to_have_css("fill", "rgb(240, 228, 66)")
+
+    expect(out_node).to_have_attribute("data-state", "cancelled")
+    expect(out_node).to_have_attribute("data-cancel-kind", "propagated")
+    expect(out_node).to_contain_text("early return (upstream)")
+
+    expect(page.locator(".timeline-marker.is-cancelled")).to_have_count(2)
+    page.locator("#btn-graph-legend").click()
+    expect(
+        page.locator('#graph-legend-popover li[data-trace-key="cancelled"]')
+    ).to_have_count(2)
+    expect(
+        page.locator('#graph-legend-popover li[data-trace-key="cancelled"]').first
+    ).to_be_visible()
+
+    out_node.click()
+    page.locator("#btn-toggle-inspector").click()
+    expect(page.locator("#why-title")).to_have_text("Why it stopped early")
+    expect(page.locator("#why-story")).to_contain_text("Propagated silent cancellation from filtered")
+
+
+def test_edge_hover_sticky_click_and_double_click_lineage(page: Page) -> None:
+    log = [
+        {"action": "define", "reactId": "in_a", "type": "reactiveVal", "label": "input$a", "time": 0.0},
+        {"action": "define", "reactId": "calc_a", "type": "observable", "label": "calc_a", "time": 0.1},
+        {"action": "define", "reactId": "out_a", "type": "observer", "label": "output$a", "time": 0.2},
+        {"action": "define", "reactId": "in_b", "type": "reactiveVal", "label": "input$b", "time": 0.3},
+        {"action": "define", "reactId": "out_b", "type": "observer", "label": "output$b", "time": 0.4},
+        {"action": "dependsOn", "reactId": "calc_a", "depOnReactId": "in_a", "ctxId": "c1", "time": 0.5},
+        {"action": "dependsOn", "reactId": "out_a", "depOnReactId": "calc_a", "ctxId": "c2", "time": 0.6},
+        {"action": "dependsOn", "reactId": "out_b", "depOnReactId": "in_b", "ctxId": "c3", "time": 0.7},
+        {"action": "dependsOnRemove", "reactId": "out_a", "depOnReactId": "calc_a", "ctxId": "c2", "time": 0.8},
+        {"action": "idle", "time": 0.9},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    edge_active = page.locator('.graph-edge[data-from="in_a"][data-to="calc_a"]')
+    edge_ghost = page.locator('.graph-edge[data-from="calc_a"][data-to="out_a"]')
+    edge_other = page.locator('.graph-edge[data-from="in_b"][data-to="out_b"]')
+    expect(edge_ghost).to_have_class(re.compile(r"\bis-inactive\b"))
+
+    page.evaluate("""() => {
+        document.querySelector('.graph-edge[data-from="calc_a"][data-to="out_a"]')
+            .dispatchEvent(new MouseEvent('mouseenter'));
+    }""")
+    expect(edge_ghost).to_have_class(re.compile(r"\bis-hovered-target\b"))
+    expect(edge_active).to_have_class(re.compile(r"\bis-hover-connected\b"))
+    expect(edge_other).not_to_have_class(re.compile(r"\bis-hover-connected\b"))
+    page.evaluate("""() => {
+        document.querySelector('.graph-edge[data-from="calc_a"][data-to="out_a"]')
+            .dispatchEvent(new MouseEvent('mouseleave'));
+    }""")
+
+    edge_active.click(force=True)
+    expect(edge_active).to_have_class(re.compile(r"\bis-selected\b"))
+    expect(page.locator('.graph-node[data-id="out_a"]')).to_have_class(re.compile(r"\bis-sticky-connected\b"))
+    expect(page.locator('.graph-node[data-id="out_b"]')).to_have_class(re.compile(r"\bis-dimmed\b"))
+    page.locator("#btn-toggle-inspector").click()
+    expect(page.locator("#insp-title")).to_have_text("input$a → calc_a")
+    expect(page.locator("#insp-type")).to_have_text("Dependency")
+
+    page.locator("#reactlog-svg").click(position={"x": 15, "y": 15})
+    expect(edge_active).not_to_have_class(re.compile(r"\bis-selected\b"))
+
+    edge_ghost.dblclick(force=True)
+    expect(page.locator("#search-input")).to_have_value("calc_a -> output$a")
+    expect(page.locator(".graph-node")).to_have_count(3)
+    expect(page.locator('.graph-node[data-id="out_b"]')).to_have_count(0)
+
+    page.locator("#reactlog-svg").dblclick(position={"x": 15, "y": 15})
+    expect(page.locator("#search-input")).to_have_value("")
+    expect(page.locator(".graph-node")).to_have_count(5)
+
+
+def test_regex_search_and_edge_query_live_filter_lineage_and_steps(page: Page) -> None:
+    log = [
+        {"action": "define", "reactId": "in1", "type": "reactiveVal", "label": "input$date", "time": 0.0},
+        {"action": "define", "reactId": "c1", "type": "observable", "label": "whales", "time": 0.1},
+        {"action": "define", "reactId": "o1", "type": "observer", "label": "output$total_size", "time": 0.2},
+        {"action": "define", "reactId": "o2", "type": "observer", "label": "output$total_count", "time": 0.3},
+        {"action": "define", "reactId": "unrel", "type": "observer", "label": "output$side_note", "time": 0.4},
+        {"action": "dependsOn", "reactId": "c1", "depOnReactId": "in1", "ctxId": "x1", "time": 0.5},
+        {"action": "dependsOn", "reactId": "o1", "depOnReactId": "c1", "ctxId": "x2", "time": 0.6},
+        {"action": "dependsOn", "reactId": "o2", "depOnReactId": "c1", "ctxId": "x3", "time": 0.7},
+        {"action": "invalidateStart", "reactId": "unrel", "time": 0.8},
+        {"action": "invalidateStart", "reactId": "o1", "time": 0.9},
+        {"action": "idle", "time": 1.0},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    search = page.locator("#search-input")
+
+    search.fill("/total_(size|count)/")
+    expect(page.locator('.graph-node[data-id="o1"]')).to_have_class(re.compile(r"\bis-search-match\b"))
+    expect(page.locator('.graph-node[data-id="o2"]')).to_have_class(re.compile(r"\bis-search-match\b"))
+    expect(page.locator('.graph-node[data-id="in1"]')).to_have_count(1)
+    expect(page.locator('.graph-node[data-id="c1"]')).to_have_count(1)
+    expect(page.locator('.graph-node[data-id="unrel"]')).to_have_count(0)
+
+    page.get_by_role("slider", name="Timeline step scrubber").fill("7")
+    page.locator("#reactlog-svg").click(position={"x": 15, "y": 15})
+    page.keyboard.press("ArrowRight")
+    expect(page.get_by_role("slider", name="Timeline step scrubber")).to_have_value("9")
+
+    search.fill("date -> whales")
+    expect(page.locator("#search-results .search-edge")).to_have_count(1)
+    page.locator("#search-results .search-edge").first.click()
+    expect(page.locator("#search-input")).to_have_value("input$date -> whales")
+    expect(page.locator('.graph-node[data-id="o1"]')).to_have_count(1)
+    expect(page.locator('.graph-node[data-id="unrel"]')).to_have_count(0)
+
+
+def test_canvas_callout_debounce_expansion_and_3_tier_hover_focus(page: Page) -> None:
+    multiline_label = "reactive({\n  res <- compute_metrics(input$x)\n  res$summary\n})"
+    long_val = ' chr "very_long_live_value_shown_in_full_inside_callout"'
+    log = [
+        {"action": "define", "reactId": "in_x", "type": "reactiveVal", "label": "input$x", "value": long_val, "time": 0.0},
+        {"action": "define", "reactId": "calc_m", "type": "observable", "label": multiline_label, "time": 0.1},
+        {"action": "define", "reactId": "in_y", "type": "reactiveVal", "label": "input$y", "value": "10", "time": 0.2},
+        {"action": "define", "reactId": "out_y", "type": "observer", "label": "output$y", "time": 0.3},
+        {"action": "define", "reactId": "out_z", "type": "observer", "label": "output$z", "time": 0.4},
+        {"action": "enter", "reactId": "calc_m", "ctxId": "m1", "time": 0.5},
+        {"action": "dependsOn", "reactId": "calc_m", "depOnReactId": "in_x", "ctxId": "m1", "time": 0.55},
+        {"action": "exit", "reactId": "calc_m", "ctxId": "m1", "time": 0.625},
+        {"action": "dependsOn", "reactId": "out_y", "depOnReactId": "in_y", "ctxId": "y1", "time": 0.7},
+        {"action": "idle", "time": 0.8},
+    ]
+    page.set_content(format_reactlog_html(load_reactlog_json(log), ""))
+    callout = page.locator("#graph-node-callout")
+    calc_node = page.locator('.graph-node[data-id="calc_m"]')
+    in_x_node = page.locator('.graph-node[data-id="in_x"]')
+    out_y_node = page.locator('.graph-node[data-id="out_y"]')
+    out_z_node = page.locator('.graph-node[data-id="out_z"]')
+
+    expect(callout).to_be_hidden()
+
+    page.evaluate("""() => {
+        const el = document.querySelector('.graph-node[data-id="in_x"]');
+        el.dispatchEvent(new MouseEvent('mouseenter'));
+        el.dispatchEvent(new MouseEvent('mouseleave'));
+    }""")
+    page.wait_for_timeout(240)
+    expect(callout).to_be_hidden()
+
+    page.evaluate("""() => {
+        document.querySelector('.graph-node[data-id="in_x"]')
+            .dispatchEvent(new MouseEvent('mouseenter'));
+    }""")
+    page.wait_for_timeout(50)
+    expect(callout).to_be_hidden()
+    expect(callout).to_be_visible()
+    expect(callout).to_contain_text(long_val.strip())
+
+    page.evaluate("""() => {
+        document.querySelector('.graph-node[data-id="in_x"]')
+            .dispatchEvent(new MouseEvent('mouseleave'));
+    }""")
+    expect(callout).to_be_hidden()
+
+    calc_node.click()
+    page.mouse.move(0, 0)
+    expect(callout).to_be_visible()
+    expect(callout).to_contain_text("res <- compute_metrics(input$x)")
+    expect(callout).to_contain_text("Calculation Time: 125ms")
+
+    out_y_node.hover()
+    expect(page.locator("#graph-content")).to_have_class(re.compile(r"\bhas-hover-highlight\b"))
+    expect(out_y_node).to_have_class(re.compile(r"\bis-hover-connected\b"))
+    expect(calc_node).to_have_class(re.compile(r"\bis-sticky-connected\b"))
+
+    expect(out_y_node).to_have_css("opacity", "1")
+    expect(calc_node).to_have_css("opacity", "0.62")
+    expect(in_x_node).to_have_css("opacity", "0.62")
+    expect(out_z_node).to_have_css("opacity", "0.22")
+
+    page.mouse.move(0, 0)
+    page.locator("#reactlog-svg").click(position={"x": 15, "y": 15})
+    expect(callout).to_be_hidden()
+
+
+def test_large_graph_keeps_node_labels_visible_when_zoomed_out(page: Page) -> None:
+    nodes = [
+        {"id": f"n{i}", "label": f"node_{i}", "type": "calc", "role": "conductor"}
+        for i in range(205)
+    ]
+    edges = [{"from": f"n{i}", "to": f"n{i + 1}"} for i in range(204)]
+    data = {"nodes": nodes, "edges": edges, "events": [{"action": "idle", "time": 0.1}]}
+    load_graph_report(page, format_reactlog_html(data, ""))
+    expect(page.locator("#graph-content")).to_have_class(re.compile(r"\bis-overview\b"))
+    expect(page.locator("#viewport-g")).to_have_class(re.compile(r"\bis-zoomed-out\b"))
+    expect(page.locator('.graph-node[data-id="n0"] text').first).to_have_css(
+        "visibility", "visible"
+    )
