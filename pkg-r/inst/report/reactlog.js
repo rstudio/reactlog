@@ -7690,6 +7690,7 @@ var ReactlogViewer = (() => {
     exportReactlogJson: () => exportReactlogJson,
     filterFlushStage: () => filterFlushStage,
     filterItems: () => filterItems,
+    filterLineageForEdge: () => filterLineageForEdge,
     filterLineageForNode: () => filterLineageForNode,
     findChangedNodes: () => findChangedNodes,
     fitGraph: () => fitGraph,
@@ -7752,6 +7753,7 @@ var ReactlogViewer = (() => {
     resetZoom: () => resetZoom,
     seekTimelineStop: () => seekTimelineStop,
     seekTo: () => seekTo,
+    selectEdge: () => selectEdge,
     selectFlush: () => selectFlush,
     selectNode: () => selectNode,
     setClientDataVisibility: () => setClientDataVisibility,
@@ -8354,8 +8356,12 @@ var ReactlogViewer = (() => {
   var playTimer = null;
   var selectedNodeId = null;
   var focusedNodeId = null;
+  var selectedEdge = null;
+  var focusedEdge = null;
   var selectedSearchNodeId = null;
   var searchQuery = "";
+  var searchRawQuery = "";
+  var searchMatchedNodeIds = /* @__PURE__ */ new Set();
   var activeRoles = /* @__PURE__ */ new Set(["source", "conductor", "observer", "effect", "output"]);
   var hideClientData = true;
   var changedNodesOnly = false;
@@ -8385,6 +8391,9 @@ var ReactlogViewer = (() => {
   var panOrigin = { x: 0, y: 0 };
   var visibleAdjUp = /* @__PURE__ */ new Map();
   var visibleAdjDown = /* @__PURE__ */ new Map();
+  var HOVER_DEBOUNCE_MS = 200;
+  var hoverDebounceTimer = null;
+  var activeHoverTarget = null;
   var nodeIndex = /* @__PURE__ */ new Map();
   var adjUpstream = /* @__PURE__ */ new Map();
   var adjDownstream = /* @__PURE__ */ new Map();
@@ -8525,13 +8534,122 @@ var ReactlogViewer = (() => {
     }
     return descendants;
   }
+  function resolveRepresentativeMembers(repId) {
+    if (repId.startsWith("module:")) {
+      const modName = repId.slice(7);
+      const members = [];
+      for (const n of reactlogData.nodes || []) {
+        if (nodeGroup(n) === modName) members.push(n.id);
+      }
+      return members.length ? members : [repId];
+    }
+    return [repId];
+  }
+  function collectEdgeFamily(fromRep, toRep) {
+    const family = /* @__PURE__ */ new Set();
+    for (const fromId of resolveRepresentativeMembers(fromRep)) {
+      family.add(fromId);
+      getUpstreamNodes(fromId).forEach((ancestorId) => family.add(ancestorId));
+    }
+    for (const toId of resolveRepresentativeMembers(toRep)) {
+      family.add(toId);
+      getDownstreamNodes(toId).forEach((descendantId) => family.add(descendantId));
+    }
+    return family;
+  }
+  function collectVisibleEdgeFamily(fromRep, toRep) {
+    const family = /* @__PURE__ */ new Set([fromRep, toRep]);
+    const upQueue = [fromRep];
+    const upSeen = /* @__PURE__ */ new Set([fromRep]);
+    for (let i = 0; i < upQueue.length; i++) {
+      const neighbors = visibleAdjUp.get(upQueue[i]);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (!upSeen.has(next)) {
+          upSeen.add(next);
+          family.add(next);
+          upQueue.push(next);
+        }
+      }
+    }
+    const downQueue = [toRep];
+    const downSeen = /* @__PURE__ */ new Set([toRep]);
+    for (let i = 0; i < downQueue.length; i++) {
+      const neighbors = visibleAdjDown.get(downQueue[i]);
+      if (!neighbors) continue;
+      for (const next of neighbors) {
+        if (!downSeen.has(next)) {
+          downSeen.add(next);
+          family.add(next);
+          downQueue.push(next);
+        }
+      }
+    }
+    return family;
+  }
+  function parseSearchRegex(raw) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("module:") || trimmed.startsWith("id:")) {
+      return { regex: null, isExplicitRegex: false, isRegexQuery: false };
+    }
+    const slashMatch = /^\/(.+)\/([gimsuvy]*)$/.exec(trimmed);
+    if (slashMatch) {
+      const flags = (slashMatch[2] || "").replace(/g/g, "") || "i";
+      try {
+        return { regex: new RegExp(slashMatch[1], flags), isExplicitRegex: true, isRegexQuery: true };
+      } catch {
+        return { regex: null, isExplicitRegex: true, isRegexQuery: true };
+      }
+    }
+    const hasSyntax = /[|*?+()[\]{}\\]/.test(trimmed) || trimmed.startsWith("^") || trimmed.startsWith("^") && trimmed.endsWith("$");
+    if (!hasSyntax) {
+      return { regex: null, isExplicitRegex: false, isRegexQuery: false };
+    }
+    try {
+      return { regex: new RegExp(trimmed, "i"), isExplicitRegex: false, isRegexQuery: true };
+    } catch {
+      return { regex: null, isExplicitRegex: false, isRegexQuery: false };
+    }
+  }
+  function findMatchingEdges(query, parsedRegex) {
+    const seen = /* @__PURE__ */ new Set();
+    const matches = [];
+    for (const e of reactlogData.edges || []) {
+      const key = edgeKey(e.from, e.to);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const fromLabel = nodeDisplayName(e.from);
+      const toLabel = nodeDisplayName(e.to);
+      const candidates = [
+        `${fromLabel} -> ${toLabel}`,
+        `${fromLabel} → ${toLabel}`,
+        `${e.from} -> ${e.to}`,
+        `${e.from} ${e.to}`
+      ];
+      const hit = parsedRegex ? candidates.some((s) => parsedRegex.test(s)) : candidates.some((s) => s.toLowerCase().includes(query));
+      if (hit) matches.push({ from: e.from, to: e.to, fromLabel, toLabel });
+    }
+    return matches;
+  }
   function getActiveLineageSet() {
+    searchMatchedNodeIds.clear();
     if (!searchQuery) return null;
+    if (focusedEdge) {
+      const expectedQuery = `${nodeDisplayName(focusedEdge.from)} -> ${nodeDisplayName(focusedEdge.to)}`.toLowerCase();
+      const expectedAlt = `${nodeDisplayName(focusedEdge.from)} → ${nodeDisplayName(focusedEdge.to)}`.toLowerCase();
+      if (searchQuery === expectedQuery || searchQuery === expectedAlt) {
+        resolveRepresentativeMembers(focusedEdge.from).forEach((id) => searchMatchedNodeIds.add(id));
+        resolveRepresentativeMembers(focusedEdge.to).forEach((id) => searchMatchedNodeIds.add(id));
+        return collectEdgeFamily(focusedEdge.from, focusedEdge.to);
+      }
+    }
     const isIdQuery = searchQuery.startsWith("id:");
     const selectedSearchNode = selectedSearchNodeId ? nodeIndex.get(selectedSearchNodeId) : null;
     const focusedNode = focusedNodeId ? nodeIndex.get(focusedNodeId) : null;
     const matchedNode = selectedSearchNode && searchQuery === nodeDisplayName(selectedSearchNode).toLowerCase() ? selectedSearchNode : focusedNode && searchQuery === nodeDisplayName(focusedNode).toLowerCase() ? focusedNode : null;
-    if (!isIdQuery && !matchedNode) return null;
+    const parsed = parseSearchRegex(searchRawQuery || searchQuery);
+    const isEdgeQuery = !isIdQuery && !searchQuery.startsWith("module:") && (searchQuery.includes("->") || searchQuery.includes("→"));
+    if (!isIdQuery && !matchedNode && !parsed.isRegexQuery && !isEdgeQuery) return null;
     const matchingIds = matchedNode ? [matchedNode.id] : [];
     if (isIdQuery) {
       const needle = searchQuery.slice(3).trim().toLowerCase();
@@ -8544,10 +8662,39 @@ var ReactlogViewer = (() => {
           matchingIds.push(n.id);
         }
       });
+    } else if (!matchedNode && (parsed.isRegexQuery || isEdgeQuery)) {
+      const queryForScore = searchRawQuery || searchQuery;
+      if (!isEdgeQuery && (!hideClientData || parsed.isRegexQuery)) {
+        for (const n of reactlogData.nodes || []) {
+          if (hideClientData && isClientDataNode(n) && (!parsed.regex || !parsed.regex.test(String(n.label || "") + " " + String(n.id || "")))) {
+            continue;
+          }
+          if (Number.isFinite(nodeSearchScore(n, queryForScore))) {
+            matchingIds.push(n.id);
+          }
+        }
+      }
+      const lineage2 = /* @__PURE__ */ new Set();
+      matchingIds.forEach((id) => {
+        searchMatchedNodeIds.add(id);
+        lineage2.add(id);
+        getUpstreamNodes(id).forEach((ancestorId) => lineage2.add(ancestorId));
+        getDownstreamNodes(id).forEach((descendantId) => lineage2.add(descendantId));
+      });
+      if (matchingIds.length === 0 || isEdgeQuery) {
+        const edgeMatches = findMatchingEdges(searchQuery, parsed.regex);
+        for (const em of edgeMatches) {
+          searchMatchedNodeIds.add(em.from);
+          searchMatchedNodeIds.add(em.to);
+          collectEdgeFamily(em.from, em.to).forEach((id) => lineage2.add(id));
+        }
+      }
+      return lineage2.size > 0 ? lineage2 : null;
     }
     if (matchingIds.length === 0) return null;
     const lineage = new Set(matchingIds);
     matchingIds.forEach((id) => {
+      searchMatchedNodeIds.add(id);
       getUpstreamNodes(id).forEach((ancestorId) => lineage.add(ancestorId));
       getDownstreamNodes(id).forEach((descendantId) => lineage.add(descendantId));
     });
@@ -8557,14 +8704,17 @@ var ReactlogViewer = (() => {
     const input = document.getElementById("search-input");
     const clearBtn = document.getElementById("search-clear");
     if (!clearBtn) return;
-    const hasValue = Boolean(input && input.value && input.value.trim() || searchQuery || selectedSearchNodeId);
+    const hasValue = Boolean(input && input.value && input.value.trim() || searchQuery || selectedSearchNodeId || focusedEdge);
     clearBtn.hidden = !hasValue;
   }
   function filterLineageForNode(nodeId) {
     if (!nodeId) return;
     const node = nodeIndex.get(nodeId);
     const filterVal = node ? nodeDisplayName(node) : `id:${nodeId}`;
+    focusedEdge = null;
+    selectedEdge = null;
     selectedSearchNodeId = nodeId;
+    searchRawQuery = filterVal;
     searchQuery = filterVal.toLowerCase();
     document.getElementById("search-input").value = filterVal;
     syncSearchClearButton();
@@ -8577,6 +8727,39 @@ var ReactlogViewer = (() => {
     if (node && changedNodeIds && !changedNodeIds.has(node.id)) changedNodesOnly = false;
     activeRoles = /* @__PURE__ */ new Set(["source", "conductor", "observer", "effect", "output"]);
     selectNode(nodeId);
+    fitGraph();
+  }
+  function filterLineageForEdge(fromRep, toRep) {
+    if (!fromRep || !toRep) return;
+    const fromLabel = nodeDisplayName(fromRep);
+    const toLabel = nodeDisplayName(toRep);
+    const filterVal = `${fromLabel} -> ${toLabel}`;
+    selectedSearchNodeId = null;
+    focusedNodeId = null;
+    selectedNodeId = null;
+    selectedEdge = null;
+    focusedEdge = null;
+    focusedEdge = { from: fromRep, to: toRep };
+    selectedEdge = { from: fromRep, to: toRep };
+    searchRawQuery = filterVal;
+    searchQuery = filterVal.toLowerCase();
+    document.getElementById("search-input").value = filterVal;
+    syncSearchClearButton();
+    closeSearchChoices();
+    for (const id of [...resolveRepresentativeMembers(fromRep), ...resolveRepresentativeMembers(toRep)]) {
+      const node = nodeIndex.get(id);
+      if (node && isClientDataNode(node)) setClientDataVisibility("show");
+      if (node && nodeGroup(node)) {
+        collapsedModules.delete(nodeGroup(node));
+        autoCollapsedGroups.delete(nodeGroup(node));
+      }
+      if (node && changedNodeIds && !changedNodeIds.has(node.id)) changedNodesOnly = false;
+    }
+    activeRoles = /* @__PURE__ */ new Set(["source", "conductor", "observer", "effect", "output"]);
+    renderInspector();
+    renderGraph();
+    updateSourceHighlight();
+    updateTraceTimelineScrubber(getCurrentStepTime());
     fitGraph();
   }
   function filterItems(arr, predicate) {
@@ -9586,11 +9769,11 @@ var ReactlogViewer = (() => {
   function getScopedNodes(step = currentStep) {
     const lineage = getActiveLineageSet();
     const wave = allBursts[getCurrentFlushIndex(step)] || allBursts[0];
-    const active = currentViewMode === "flush" && !focusedNodeId && wave ? getActiveFlushNodeIds(wave) : null;
+    const active = currentViewMode === "flush" && !focusedNodeId && !focusedEdge && wave ? getActiveFlushNodeIds(wave) : null;
     return filterItems(reactlogData.nodes || [], (n) => {
       const roleKey = nodeRoleKey(n);
-      if (lineage ? !lineage.has(n.id) : !activeRoles.has(roleKey) || !activeRoles.has(n.role) || searchQuery && !Number.isFinite(nodeSearchScore(n, searchQuery))) return false;
-      if (hideClientData && isClientDataNode(n)) return false;
+      if (lineage ? !lineage.has(n.id) : !activeRoles.has(roleKey) || !activeRoles.has(n.role) || searchQuery && !Number.isFinite(nodeSearchScore(n, searchRawQuery || searchQuery))) return false;
+      if (hideClientData && isClientDataNode(n) && !searchMatchedNodeIds.has(n.id) && n.id !== selectedSearchNodeId) return false;
       if (!showUnused && !searchQuery && unusedNodeIds.has(n.id)) return false;
       if (changedNodesOnly && changedNodeIds && !changedNodeIds.has(n.id)) return false;
       if (active && !active.has(n.id) && !active.has(cleanName(n.id))) return false;
@@ -9759,7 +9942,7 @@ var ReactlogViewer = (() => {
     const mainView = document.getElementById("main-view");
     if (mainView) mainView.classList.toggle("is-inspector-open", shouldOpen);
     const inspectBtn = document.getElementById("btn-inspect-selection");
-    if (inspectBtn) inspectBtn.hidden = !focusedNodeId || shouldOpen;
+    if (inspectBtn) inspectBtn.hidden = !focusedNodeId && !selectedEdge || shouldOpen;
     for (const id of ["btn-toggle-inspector", "btn-toggle-inspector-bottom"]) {
       const button = document.getElementById(id);
       button.classList.toggle("is-active", shouldOpen);
@@ -10123,7 +10306,50 @@ var ReactlogViewer = (() => {
     const labelDetails = document.querySelector("#insp-label-details");
     const fullLabel = document.getElementById("insp-full-label");
     const filterBtn = document.getElementById("btn-filter-lineage");
-    if (node) {
+    if (selectedEdge && !selectedNodeId) {
+      renderPlotPreview(null);
+      filterBtn.hidden = true;
+      labelDetails.hidden = true;
+      const valueEl = document.getElementById("insp-value");
+      if (valueEl) {
+        valueEl.hidden = true;
+        valueEl.textContent = "";
+      }
+      const fromLbl = inspectorName(selectedEdge.from);
+      const toLbl = inspectorName(selectedEdge.to);
+      const replayState = graphStateAtStep();
+      const rawKey = JSON.stringify([selectedEdge.from, selectedEdge.to]);
+      const isIsolated = replayState.isolatedEdges.has(rawKey);
+      const isPersistent = replayState.persistentActiveEdges.has(rawKey);
+      const edgeKindLabel = isIsolated && !isPersistent ? "Isolated dependency" : isIsolated && isPersistent ? "Dependency + isolated dependency" : isPersistent ? "Dependency" : "Inactive dependency";
+      whyTitle.textContent = `${fromLbl} → ${toLbl}`;
+      whyStory.innerHTML = `<p><strong>${escapeHTML(toLbl)}</strong> depends on <strong>${escapeHTML(fromLbl)}</strong>.</p>`;
+      document.getElementById("insp-title").textContent = `${fromLbl} → ${toLbl}`;
+      document.getElementById("insp-meta-line").textContent = "";
+      const runsEl = document.getElementById("insp-runs-badge");
+      if (runsEl) runsEl.textContent = "";
+      document.getElementById("insp-type").textContent = edgeKindLabel;
+      for (const [sectionId, listId, targetRep] of [
+        ["insp-upstream-section", "insp-upstream-list", selectedEdge.from],
+        ["insp-downstream-section", "insp-downstream-list", selectedEdge.to]
+      ]) {
+        document.getElementById(sectionId).hidden = false;
+        const list = document.getElementById(listId);
+        const ids = resolveRepresentativeMembers(targetRep);
+        list.replaceChildren(...ids.map((id) => {
+          const connection = nodeIndex.get(id) || id;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "conn-pill";
+          button.title = nodeDisplayName(connection);
+          button.textContent = inspectorName(connection);
+          button.onclick = () => selectNode(id);
+          return button;
+        }));
+      }
+      const drawer = document.getElementById("insp-source-drawer");
+      if (drawer) drawer.hidden = true;
+    } else if (node) {
       const explanation = explainWhyNodeRan(node.id, currentStep);
       const replayState = graphStateAtStep();
       if (explanation) {
@@ -10308,8 +10534,18 @@ var ReactlogViewer = (() => {
     btn.setAttribute("aria-expanded", String(isSourceDrawerOpen));
   }
   function selectNode(nodeId) {
+    selectedEdge = null;
     selectedNodeId = nodeId;
     focusedNodeId = nodeId;
+    renderInspector();
+    renderGraph();
+    updateSourceHighlight();
+    updateTraceTimelineScrubber(getCurrentStepTime());
+  }
+  function selectEdge(fromRep, toRep) {
+    selectedEdge = { from: fromRep, to: toRep };
+    focusedNodeId = null;
+    selectedNodeId = null;
     renderInspector();
     renderGraph();
     updateSourceHighlight();
@@ -10318,9 +10554,12 @@ var ReactlogViewer = (() => {
   function clearNodeSelection() {
     focusedNodeId = null;
     selectedNodeId = null;
-    if (selectedSearchNodeId) {
+    selectedEdge = null;
+    if (selectedSearchNodeId || focusedEdge) {
       selectedSearchNodeId = null;
+      focusedEdge = null;
       searchQuery = "";
+      searchRawQuery = "";
       document.getElementById("search-input").value = "";
     }
     if (secondaryTimelineMode === "node") {
@@ -10366,6 +10605,8 @@ var ReactlogViewer = (() => {
     selectedSearchNodeId = null;
     focusedNodeId = null;
     selectedNodeId = null;
+    selectedEdge = null;
+    focusedEdge = null;
     const query = "module:" + name;
     document.getElementById("search-input").value = query;
     handleSearch(query, true);
@@ -10457,29 +10698,95 @@ var ReactlogViewer = (() => {
     return group && isCollapsed(group) ? `module:${group}` : node.id;
   }
   var hoverHighlightFrame = 0;
+  function showNodeCallout(nodeId) {
+    const callout = document.getElementById("graph-node-callout");
+    const container = document.getElementById("graph-container");
+    const svg = document.getElementById("reactlog-svg");
+    if (!callout || !container || !svg || !nodeId) {
+      if (callout) callout.hidden = true;
+      return;
+    }
+    const nodeEl = Array.from(svg.querySelectorAll(".graph-node")).find((el) => el.dataset.id === nodeId);
+    if (!nodeEl) {
+      callout.hidden = true;
+      return;
+    }
+    const node = nodeIndex.get(nodeId);
+    const fullLabel = node ? nodeDisplayName(node) : nodeId.startsWith("module:") ? `Module ${nodeId.slice(7)}` : nodeDisplayName(nodeId);
+    const replay = graphStateAtStep();
+    const role = node ? node.role || node.type : "module";
+    const isSource = role === "source" || node?.type === "input";
+    const liveVal = isSource ? replay.values.get(nodeId) : void 0;
+    const duration = !isSource ? replay.calculationTimes.get(nodeId) : void 0;
+    const showDuration = duration !== void 0 && document.documentElement.dataset.calculationTime !== "false";
+    const state = replay.states.get(nodeId);
+    const cancelInfo = state === "cancelled" ? replay.cancelledInfo.get(nodeId) : void 0;
+    const isIsolated = replay.isolatedNodes.has(nodeId);
+    let html = `<pre class="callout-label">${escapeHTML(fullLabel)}</pre>`;
+    if (liveVal !== void 0 && liveVal !== "") {
+      html += `<div class="callout-section"><div class="callout-heading">Value</div><pre class="callout-value">${escapeHTML(liveVal)}</pre></div>`;
+    }
+    if (showDuration) {
+      html += `<div class="callout-section"><div class="callout-meta">Calculation Time: ${escapeHTML(formatDuration(duration))}</div></div>`;
+    }
+    if (cancelInfo || isIsolated) {
+      const bits = [];
+      if (isIsolated) bits.push("Isolated");
+      if (cancelInfo) {
+        bits.push(cancelInfo.origin ? `Early return (${cancelInfo.reason || "req(FALSE)"})` : `Early return (from ${nodeDisplayName(cancelInfo.cause || "upstream")})`);
+      }
+      html += `<div class="callout-section"><div class="callout-meta">${escapeHTML(bits.join(" · "))}</div></div>`;
+    }
+    callout.innerHTML = html;
+    callout.hidden = false;
+    const containerRect = container.getBoundingClientRect();
+    const nodeRect = nodeEl.getBoundingClientRect();
+    const calloutRect = callout.getBoundingClientRect();
+    const pad = 12;
+    const maxLeft = Math.max(pad, containerRect.width - calloutRect.width - pad);
+    const left = Math.min(maxLeft, Math.max(pad, nodeRect.left - containerRect.left));
+    let top = nodeRect.bottom - containerRect.top + 8;
+    if (top + calloutRect.height + pad > containerRect.height && nodeRect.top - containerRect.top - calloutRect.height - 8 >= pad) {
+      top = nodeRect.top - containerRect.top - calloutRect.height - 8;
+    }
+    top = Math.max(pad, Math.min(Math.max(pad, containerRect.height - calloutRect.height - pad), top));
+    callout.style.left = `${Math.round(left)}px`;
+    callout.style.top = `${Math.round(top)}px`;
+  }
+  function updateActiveCallout() {
+    if (activeHoverTarget?.kind === "node") {
+      showNodeCallout(activeHoverTarget.id);
+    } else if (activeHoverTarget?.kind === "edge") {
+      showNodeCallout(null);
+    } else {
+      showNodeCallout(focusedNodeId || null);
+    }
+  }
   function renderGraph() {
     const svg = document.getElementById("graph-content");
     if (!svg) return;
     cancelAnimationFrame(hoverHighlightFrame);
+    if (hoverDebounceTimer) {
+      clearTimeout(hoverDebounceTimer);
+      hoverDebounceTimer = null;
+    }
+    activeHoverTarget = null;
     svg.classList.remove("has-hover-highlight");
     svg.innerHTML = "";
     const isLight = getActiveTheme() === "light";
     const visibleNodes = [];
     const representatives = /* @__PURE__ */ new Map();
     const moduleNodes = /* @__PURE__ */ new Map();
-    const autoNodeId = !focusedNodeId && currentViewMode === "highlight" ? autoHighlightNode(currentStep) : null;
+    const hasExplicitSticky = Boolean(focusedNodeId || selectedEdge);
+    const autoNodeId = !hasExplicitSticky && currentViewMode === "highlight" ? autoHighlightNode(currentStep) : null;
     const focusId = focusedNodeId || autoNodeId;
-    const focusedNodes = focusId ? /* @__PURE__ */ new Set([
-      focusId,
-      ...getUpstreamNodes(focusId),
-      ...getDownstreamNodes(focusId)
-    ]) : null;
+    const focusedNodes = selectedEdge ? collectEdgeFamily(selectedEdge.from, selectedEdge.to) : focusId ? /* @__PURE__ */ new Set([focusId, ...getUpstreamNodes(focusId), ...getDownstreamNodes(focusId)]) : null;
     const clearBtn = document.getElementById("btn-clear-selection");
-    if (clearBtn) clearBtn.hidden = !focusedNodeId;
+    if (clearBtn) clearBtn.hidden = !hasExplicitSticky;
     const inspectBtn = document.getElementById("btn-inspect-selection");
-    if (inspectBtn) inspectBtn.hidden = !focusedNodeId || !document.getElementById("sidebar").hidden;
+    if (inspectBtn) inspectBtn.hidden = !hasExplicitSticky || !document.getElementById("sidebar").hidden;
     const railInspectorBtn = document.getElementById("btn-toggle-inspector-bottom");
-    if (railInspectorBtn) railInspectorBtn.classList.toggle("has-selection", Boolean(focusedNodeId));
+    if (railInspectorBtn) railInspectorBtn.classList.toggle("has-selection", hasExplicitSticky);
     const scopedNodes = getScopedNodes();
     document.getElementById("empty-graph-message").hidden = !(changedNodesOnly && changedNodeIds && !scopedNodes.length && !searchQuery);
     updateFilterState(scopedNodes);
@@ -10685,19 +10992,25 @@ var ReactlogViewer = (() => {
       const isDependsOn = activeEvent.event === "dependsOn" || activeEvent.action === "dependsOn";
       const isEdgeMatch = !e.inactive && (fromMatch && toMatch ? fromMatch === e.from && toMatch === e.to : isInvalidatedEdge || activeEvent.node_id === e.to && (isDependsOn || activeEvent.event === "propagate"));
       const baseRoute = routes.get(edgeKey(e.from, e.to)) || [p1, p2];
-      const isConnected = focusId && e.related;
+      const isConnected = (focusId || selectedEdge) && e.related;
+      const isStickyEdge = Boolean(hasExplicitSticky && e.related);
+      const isSelectedEdge = Boolean(selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to);
       const fromLabel = nodeDisplayName(e.from);
       const toLabel = nodeDisplayName(e.to);
       const drawEdge = (route, isolated, inactive, isActive) => {
+        const d = String(edgePath(route));
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", String(edgePath(route)));
+        path.setAttribute("d", d);
         path.setAttribute("fill", "none");
         path.setAttribute("stroke-linecap", "butt");
         path.setAttribute("stroke-linejoin", "round");
         path.setAttribute("data-from", String(e.from));
         path.setAttribute("data-to", String(e.to));
         path.setAttribute("data-active", String(isActive ? "true" : "false"));
-        path.setAttribute("class", "graph-edge" + (isolated ? " is-isolated" : "") + (inactive ? " is-inactive" : "") + (isConnected ? " is-connected" : "") + (!e.related ? " is-dimmed" : ""));
+        path.setAttribute(
+          "class",
+          "graph-edge" + (isolated ? " is-isolated" : "") + (inactive ? " is-inactive" : "") + (isConnected ? " is-connected" : "") + (isStickyEdge ? " is-sticky-connected" : "") + (isSelectedEdge ? " is-selected" : "") + (!e.related ? " is-dimmed" : "")
+        );
         const edgeTitle = document.createElementNS("http://www.w3.org/2000/svg", "title");
         if (isolated) {
           path.setAttribute("stroke-dasharray", "5 4");
@@ -10709,6 +11022,30 @@ var ReactlogViewer = (() => {
         path.appendChild(edgeTitle);
         path.setAttribute("marker-end", String(isActive ? "url(#arrow-active)" : isolated ? "url(#arrow-isolated)" : "url(#arrow)"));
         svg.appendChild(path);
+        const hitPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        hitPath.setAttribute("d", d);
+        hitPath.setAttribute("class", "graph-edge-hit");
+        hitPath.setAttribute("data-from", String(e.from));
+        hitPath.setAttribute("data-to", String(e.to));
+        const onEnterEdge = () => scheduleHoverHighlight({ kind: "edge", from: e.from, to: e.to });
+        const onLeaveEdge = () => clearHoverHighlight();
+        const onClickEdge = (evt) => {
+          evt.stopPropagation();
+          if (evt.detail >= 2) return;
+          selectEdge(e.from, e.to);
+        };
+        const onDblClickEdge = (evt) => {
+          evt.stopPropagation();
+          filterLineageForEdge(e.from, e.to);
+          openSecondaryTimelineForFlush();
+        };
+        for (const targetEl of [path, hitPath]) {
+          targetEl.onmouseenter = onEnterEdge;
+          targetEl.onmouseleave = onLeaveEdge;
+          targetEl.onclick = onClickEdge;
+          targetEl.ondblclick = onDblClickEdge;
+        }
+        svg.appendChild(hitPath);
       };
       if (e.hasPersistent && e.hasIsolated) {
         const activeIsolated = isEdgeMatch && isDependsOn && Boolean(activeEvent.isolate);
@@ -10727,12 +11064,15 @@ var ReactlogViewer = (() => {
       const p = pos[n.id] || { x: 200, y: 200 };
       const isActive = activeNodeId === n.id || (n.members || []).includes(activeNodeId);
       const isSelected = selectedNodeId === n.id || (n.members || []).includes(selectedNodeId);
-      const isConnected = focusId && focusedNodes && (n.members || [n.id]).some((id) => focusedNodes.has(id)) && !isSelected;
+      const isInFocusTree = Boolean(focusedNodes && (n.members || [n.id]).some((id) => focusedNodes.has(id)));
+      const isConnected = Boolean((focusId || selectedEdge) && isInFocusTree && !isSelected);
+      const isStickyNode = Boolean(hasExplicitSticky && isInFocusTree);
+      const isSearchMatch = Boolean(searchMatchedNodeIds.has(n.id) || (n.members || []).some((id) => searchMatchedNodeIds.has(id)));
       const isHighlighted = Boolean(autoNodeId) && (n.members || [n.id]).includes(autoNodeId);
       const isExecuted = (n.members || []).some((id) => executedInBurst.has(id)) || executedInBurst.has(n.id) || n.id.startsWith("input:") && executedInBurst.has(n.id.replace("input:", ""));
       const isInvalidated = (activeEvent.action === "invalidate" || activeEvent.action === "invalidateStart" || activeEvent.semantic_state === "invalidated") && (activeEvent.invalidated_node_ids && activeEvent.invalidated_node_ids.includes(n.id) || activeNodeId === n.id);
       const kind = nodeKind(n);
-      const isDimmed = focusedNodes && !(n.members || [n.id]).some((id) => focusedNodes.has(id));
+      const isDimmed = Boolean(focusedNodes && !isInFocusTree);
       const isClientData = isClientDataNode(n);
       const definedAt = nodeDefinitionSteps.get(n.id);
       const isGhost = definedAt !== void 0 && currentStep < definedAt;
@@ -10740,7 +11080,7 @@ var ReactlogViewer = (() => {
       const isIsolatedNode = !isGhost && (n.members ? n.members.some((id) => replay.isolatedNodes.has(id)) : replay.isolatedNodes.has(n.id));
       const cancelInfo = state === "cancelled" ? replay.cancelledInfo.get(n.id) : void 0;
       const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      g.setAttribute("class", "graph-node" + (isSelected ? " is-selected" : "") + (isConnected ? " is-connected" : "") + (isHighlighted ? " is-highlighted" : "") + (isActive ? " is-active" : "") + (isExecuted ? " is-executed" : "") + (isDimmed ? " is-dimmed" : "") + (isInvalidated ? " is-invalidated" : "") + (isIsolatedNode ? " is-isolated" : "") + (isClientData ? " is-clientdata" : ""));
+      g.setAttribute("class", "graph-node" + (isSelected ? " is-selected" : "") + (isConnected ? " is-connected" : "") + (isStickyNode ? " is-sticky-connected" : "") + (isSearchMatch ? " is-search-match" : "") + (isHighlighted ? " is-highlighted" : "") + (isActive ? " is-active" : "") + (isExecuted ? " is-executed" : "") + (isDimmed ? " is-dimmed" : "") + (isInvalidated ? " is-invalidated" : "") + (isIsolatedNode ? " is-isolated" : "") + (isClientData ? " is-clientdata" : ""));
       g.setAttribute("data-id", String(n.id));
       g.setAttribute("data-role", String(n.role));
       g.setAttribute("data-state", String(state));
@@ -10782,8 +11122,8 @@ var ReactlogViewer = (() => {
         g.setAttribute("aria-expanded", "false");
         g.setAttribute("aria-label", `Expand module ${n.module}`);
       }
-      g.onmouseenter = () => highlightDependencies(n.id);
-      g.onmouseleave = () => resetHighlight();
+      g.onmouseenter = () => scheduleHoverHighlight({ kind: "node", id: n.id });
+      g.onmouseleave = () => clearHoverHighlight();
       const role = n.role || n.type;
       const cardPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
       cardPath.setAttribute("d", String(getNodeShapePath(n, p, nodeWidth, nodeHeight)));
@@ -10887,6 +11227,7 @@ var ReactlogViewer = (() => {
       }
       svg.appendChild(g);
     });
+    updateActiveCallout();
   }
   function collectVisibleFamily(startId) {
     const family = /* @__PURE__ */ new Set([startId]);
@@ -10907,25 +11248,73 @@ var ReactlogViewer = (() => {
     }
     return family;
   }
-  function highlightDependencies(nodeId) {
+  function applyHoverHighlight(target) {
     cancelAnimationFrame(hoverHighlightFrame);
+    activeHoverTarget = target;
     hoverHighlightFrame = requestAnimationFrame(() => {
       const graph = document.getElementById("graph-content");
-      if (!graph || focusedNodeId) return;
+      if (!graph) return;
       graph.querySelectorAll(".is-hover-connected").forEach((el) => el.classList.remove("is-hover-connected"));
-      if (nodeId !== null) {
-        const family = collectVisibleFamily(nodeId);
+      graph.querySelectorAll(".is-hovered-target").forEach((el) => el.classList.remove("is-hovered-target"));
+      if (target !== null) {
+        const family = target.kind === "node" ? collectVisibleFamily(target.id) : collectVisibleEdgeFamily(target.from, target.to);
         graph.querySelectorAll(".graph-node").forEach((node) => {
-          if (node.dataset.id && family.has(node.dataset.id)) node.classList.add("is-hover-connected");
+          if (node.dataset.id && family.has(node.dataset.id)) {
+            node.classList.add("is-hover-connected");
+            if (target.kind === "node" && node.dataset.id === target.id) {
+              node.classList.add("is-hovered-target");
+            }
+          }
         });
         graph.querySelectorAll(".graph-edge").forEach((edge) => {
           if (edge.dataset.from && edge.dataset.to && family.has(edge.dataset.from) && family.has(edge.dataset.to)) {
             edge.classList.add("is-hover-connected");
+            if (target.kind === "edge" && edge.dataset.from === target.from && edge.dataset.to === target.to) {
+              edge.classList.add("is-hovered-target");
+            }
           }
         });
       }
-      graph.classList.toggle("has-hover-highlight", nodeId !== null);
+      graph.classList.toggle("has-hover-highlight", target !== null);
+      if (target === null) {
+        showNodeCallout(focusedNodeId || null);
+      } else if (target.kind === "edge") {
+        showNodeCallout(null);
+      }
     });
+  }
+  function scheduleHoverHighlight(target) {
+    applyHoverHighlight(target);
+    if (hoverDebounceTimer) {
+      clearTimeout(hoverDebounceTimer);
+      hoverDebounceTimer = null;
+    }
+    if (target.kind === "node") {
+      hoverDebounceTimer = setTimeout(() => {
+        hoverDebounceTimer = null;
+        if (activeHoverTarget?.kind === "node" && activeHoverTarget.id === target.id) {
+          showNodeCallout(target.id);
+        }
+      }, HOVER_DEBOUNCE_MS);
+    } else {
+      showNodeCallout(null);
+    }
+  }
+  function clearHoverHighlight() {
+    if (hoverDebounceTimer) {
+      clearTimeout(hoverDebounceTimer);
+      hoverDebounceTimer = null;
+    }
+    if (activeHoverTarget !== null) {
+      applyHoverHighlight(null);
+    }
+  }
+  function highlightDependencies(nodeId) {
+    if (nodeId === null) {
+      clearHoverHighlight();
+    } else {
+      scheduleHoverHighlight({ kind: "node", id: nodeId });
+    }
   }
   function resetHighlight() {
     highlightDependencies(null);
@@ -10945,8 +11334,8 @@ var ReactlogViewer = (() => {
       }
     });
     const ev = events[currentStep];
-    if (!focusedNodeId && ev && (ev.node_id || ev.id)) {
-      const evNodeId = ev.node_id || ev.id;
+    const evNodeId = ev && (ev.node_id || ev.id);
+    if (!focusedNodeId && !selectedEdge && !focusedEdge && evNodeId) {
       const lineageSet = getActiveLineageSet();
       if (!lineageSet || lineageSet.has(evNodeId)) {
         selectedNodeId = evNodeId;
@@ -11246,15 +11635,17 @@ var ReactlogViewer = (() => {
     seekTo(0);
   }
   function nodeSearchScore(node, query) {
-    const moduleOnly = query.startsWith("module:");
+    const qStr = String(query || "");
+    const qLower = qStr.toLowerCase();
+    const moduleOnly = qLower.startsWith("module:");
     if (moduleOnly) {
-      const needle2 = query.slice(7).trim().toLowerCase();
+      const needle2 = qLower.slice(7).trim();
       const module = String(nodeGroup(node) || "__root__").toLowerCase();
       if (moduleNames.has(needle2)) return module === needle2 ? 0 : Infinity;
       return !needle2 || module.includes(needle2) ? 0 : Infinity;
     }
-    const idOnly = query.startsWith("id:");
-    const needle = (idOnly ? query.slice(3) : query).trim().toLowerCase();
+    const idOnly = qLower.startsWith("id:");
+    const needle = (idOnly ? qLower.slice(3) : qLower).trim();
     if (!needle) return 0;
     if (idOnly) {
       const nid = String(node.id || "").toLowerCase();
@@ -11262,6 +11653,16 @@ var ReactlogViewer = (() => {
       const nname = String(node.name || "").toLowerCase();
       if (nid === needle || nid.endsWith(":" + needle) || nlabel === needle || nname === needle) return 0;
       if (nid.includes(needle) || nlabel.includes(needle) || nname.includes(needle)) return 1;
+      return Infinity;
+    }
+    const parsed = parseSearchRegex(qStr);
+    if (parsed.isRegexQuery) {
+      if (!parsed.regex) return Infinity;
+      const fields2 = [node.id, node.label, node.name, node.module, node.group, node.type, node.role];
+      for (let i = 0; i < fields2.length; i++) {
+        const str = String(fields2[i] || "");
+        if (parsed.regex.test(str)) return i < 3 ? 0.5 : 1.5;
+      }
       return Infinity;
     }
     const fields = [node.id, node.label, node.name, node.type, node.role, node.module, node.group];
@@ -11294,7 +11695,13 @@ var ReactlogViewer = (() => {
     selectedSearchNodeId = null;
     focusedNodeId = null;
     selectedNodeId = null;
+    selectedEdge = null;
+    focusedEdge = null;
+    selectedEdge = null;
+    focusedEdge = null;
     searchQuery = "";
+    searchRawQuery = "";
+    searchMatchedNodeIds.clear();
     document.getElementById("search-input").value = "";
     syncSearchClearButton();
     closeSearchChoices();
@@ -11305,26 +11712,42 @@ var ReactlogViewer = (() => {
     fitGraph();
   }
   function handleSearch(q, isTyping = true) {
-    const rawQuery = (q || "").trim().toLowerCase();
+    const trimmed = (q || "").trim();
+    const rawQuery = trimmed.toLowerCase();
     if (isTyping) {
+      searchRawQuery = trimmed;
       searchQuery = rawQuery;
       if (!rawQuery) {
         selectedSearchNodeId = null;
         focusedNodeId = null;
         selectedNodeId = null;
-      } else if (selectedSearchNodeId) {
-        const selNode = nodeIndex.get(selectedSearchNodeId);
-        if (!selNode || rawQuery !== nodeDisplayName(selNode).toLowerCase()) {
-          selectedSearchNodeId = null;
-          focusedNodeId = null;
-          selectedNodeId = null;
+        focusedEdge = null;
+        selectedEdge = null;
+      } else {
+        if (selectedSearchNodeId) {
+          const selNode = nodeIndex.get(selectedSearchNodeId);
+          if (!selNode || rawQuery !== nodeDisplayName(selNode).toLowerCase()) {
+            selectedSearchNodeId = null;
+            focusedNodeId = null;
+            selectedNodeId = null;
+          }
+        }
+        if (focusedEdge) {
+          const edgeQuery = `${nodeDisplayName(focusedEdge.from)} -> ${nodeDisplayName(focusedEdge.to)}`.toLowerCase();
+          if (rawQuery !== edgeQuery) {
+            focusedEdge = null;
+            selectedEdge = null;
+          }
         }
       }
     } else {
+      searchRawQuery = trimmed;
       searchQuery = rawQuery;
     }
     syncSearchClearButton();
-    const dropdownQuery = !isTyping && selectedSearchNodeId ? "" : searchQuery;
+    const dropdownQuery = !isTyping && (selectedSearchNodeId || focusedEdge) ? "" : searchRawQuery || searchQuery;
+    const dropdownLower = dropdownQuery.toLowerCase();
+    const parsed = parseSearchRegex(dropdownQuery);
     const results = document.getElementById("search-results");
     results.replaceChildren();
     results.hidden = false;
@@ -11332,15 +11755,18 @@ var ReactlogViewer = (() => {
     document.querySelector(".search-toggle").setAttribute("aria-expanded", "true");
     {
       const matches = filterItems(
-        filterItems(reactlogData.nodes || [], (n) => dropdownQuery || n.id === selectedSearchNodeId || (!hideClientData || !isClientDataNode(n)) && (!changedNodesOnly || !changedNodeIds || changedNodeIds.has(n.id))).map((n) => ({ node: n, score: dropdownQuery ? nodeSearchScore(n, dropdownQuery) : n.id === selectedSearchNodeId ? -1 : 0 })),
+        filterItems(reactlogData.nodes || [], (n) => dropdownLower || n.id === selectedSearchNodeId || (!hideClientData || !isClientDataNode(n)) && (!changedNodesOnly || !changedNodeIds || changedNodeIds.has(n.id))).map((n) => ({ node: n, score: dropdownQuery ? nodeSearchScore(n, dropdownQuery) : n.id === selectedSearchNodeId ? -1 : 0 })),
         (m) => Number.isFinite(m.score)
       ).sort((a, b) => a.score - b.score);
+      const isEdgeText = dropdownLower.includes("->") || dropdownLower.includes("→");
+      const edgeMatches = dropdownLower && (matches.length === 0 || isEdgeText) ? findMatchingEdges(dropdownLower, parsed.regex) : [];
+      const totalCount = matches.length + edgeMatches.length;
       const summary = document.createElement("div");
       summary.className = "search-summary";
       summary.setAttribute("role", "status");
-      summary.textContent = matches.length ? `${matches.length} matches${matches.length > 50 ? " · showing first 50" : ""}${selectedSearchNodeId ? " · click checked item to clear" : " · ↓ to select"}` : "0 matches. Try a node name or module:name. Press Escape to clear.";
+      summary.textContent = totalCount ? `${totalCount} matches${totalCount > 50 ? " · showing first 50" : ""}${selectedSearchNodeId ? " · click checked item to clear" : " · ↓ to select"}` : "0 matches. Try a node name, regex, or module:name. Press Escape to clear.";
       results.appendChild(summary);
-      const moduleQuery = dropdownQuery.startsWith("module:") || dropdownQuery.startsWith("id:") ? "" : dropdownQuery;
+      const moduleQuery = dropdownLower.startsWith("module:") || dropdownLower.startsWith("id:") ? "" : dropdownLower;
       const moduleSizes = /* @__PURE__ */ new Map();
       (reactlogData.nodes || []).forEach((n) => {
         if (nodeGroup(n)) moduleSizes.set(nodeGroup(n), (moduleSizes.get(nodeGroup(n)) || 0) + 1);
@@ -11353,6 +11779,25 @@ var ReactlogViewer = (() => {
         button.setAttribute("aria-selected", "false");
         button.innerHTML = '<span class="search-item-main"><span class="search-check" aria-hidden="true"></span><span><b>module: ' + escapeHTML(name) + '</b></span></span><span style="color:var(--text-muted);font-size:0.68rem;flex-shrink:0;">' + size + " node" + (size === 1 ? "" : "s") + "</span>";
         button.onclick = () => filterToModule(name);
+        results.appendChild(button);
+      });
+      edgeMatches.slice(0, 20).forEach((em) => {
+        const isSelected = Boolean(focusedEdge && focusedEdge.from === em.from && focusedEdge.to === em.to);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "search-option search-edge" + (isSelected ? " is-selected" : "");
+        button.setAttribute("role", "option");
+        button.setAttribute("aria-selected", String(isSelected));
+        const checkSvg = '<span class="search-check" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>';
+        button.innerHTML = '<span class="search-item-main">' + checkSvg + "<span><b>" + escapeHTML(`${em.fromLabel} → ${em.toLabel}`) + '</b></span></span><span style="color:var(--text-muted);font-size:0.68rem;flex-shrink:0;">Dependency</span>';
+        button.onclick = () => {
+          if (isSelected) {
+            clearSearchFilter();
+            return;
+          }
+          filterLineageForEdge(em.from, em.to);
+          openSecondaryTimelineForFlush();
+        };
         results.appendChild(button);
       });
       matches.slice(0, 50).forEach(({ node }) => {
@@ -11383,11 +11828,15 @@ var ReactlogViewer = (() => {
     toggleSettingsMenu(false);
     selectedNodeId = null;
     focusedNodeId = null;
+    selectedEdge = null;
+    focusedEdge = null;
     selectedSearchNodeId = null;
     if (secondaryTimelineMode === "node") {
       closeSecondaryTimeline();
     }
     searchQuery = "";
+    searchRawQuery = "";
+    searchMatchedNodeIds.clear();
     selectedStageFilter = null;
     hideClientData = false;
     changedNodesOnly = false;
@@ -11436,19 +11885,19 @@ var ReactlogViewer = (() => {
     if (svg.dataset.panZoomBound) return;
     svg.dataset.panZoomBound = "true";
     svg.addEventListener("mousedown", (e) => {
-      if (e.target.closest(".graph-node, .module-collapse-btn, .module-toggle-icon")) return;
+      if (e.target.closest(".graph-node, .graph-edge, .graph-edge-hit, .module-collapse-btn, .module-toggle-icon")) return;
       isPanning = true;
       didPan = false;
       panOrigin = { x: e.clientX, y: e.clientY };
       startPan = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
     });
     svg.addEventListener("click", (e) => {
-      if (didPan || e.target.closest(".graph-node, .module-collapse-btn, .module-toggle-icon")) return;
-      if (focusedNodeId || selectedNodeId) clearNodeSelection();
+      if (didPan || e.target.closest(".graph-node, .graph-edge, .graph-edge-hit, .module-collapse-btn, .module-toggle-icon")) return;
+      if (focusedNodeId || selectedNodeId || selectedEdge) clearNodeSelection();
     });
     svg.addEventListener("dblclick", (e) => {
-      if (e.target.closest(".graph-node, .module-collapse-btn, .module-toggle-icon")) return;
-      if (focusedNodeId || selectedNodeId || searchQuery || selectedSearchNodeId) clearSearchFilter();
+      if (e.target.closest(".graph-node, .graph-edge, .graph-edge-hit, .module-collapse-btn, .module-toggle-icon")) return;
+      if (focusedNodeId || selectedNodeId || selectedEdge || focusedEdge || searchQuery || selectedSearchNodeId) clearSearchFilter();
     });
     let moduleHoverFrame = 0;
     let hoveredModule;
@@ -11492,6 +11941,7 @@ var ReactlogViewer = (() => {
       g.setAttribute("transform", `translate(${panOffset.x}, ${panOffset.y}) scale(${zoomLevel})`);
       g.classList.toggle("is-zoomed-out", zoomLevel < 0.65);
     }
+    updateActiveCallout();
   }
   function zoomAt(factor, x, y) {
     const svg = document.getElementById("reactlog-svg");
@@ -11841,10 +12291,14 @@ var ReactlogViewer = (() => {
     activeBurstIndex = 0;
     selectedNodeId = null;
     focusedNodeId = null;
+    selectedEdge = null;
+    focusedEdge = null;
     collapsedModules.clear();
     graphSeekTime = null;
     currentStep = 0;
     searchQuery = "";
+    searchRawQuery = "";
+    searchMatchedNodeIds.clear();
     selectedStageFilter = null;
     document.getElementById("search-input").value = "";
     closeSearchChoices();
@@ -11994,7 +12448,7 @@ var ReactlogViewer = (() => {
         e.preventDefault();
         return;
       }
-      if (selectedNodeId) {
+      if (selectedNodeId || selectedEdge) {
         clearNodeSelection();
         e.preventDefault();
         return;

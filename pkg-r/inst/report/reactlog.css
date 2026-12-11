@@ -224,7 +224,9 @@
     #reactlog-svg { width: 100%; height: 100%; min-height: 430px; display: block; }
     .graph-node, .graph-edge { transition: opacity 180ms ease, filter 180ms ease, stroke 180ms ease, stroke-width 180ms ease; }
     .graph-edge { opacity: 1; stroke: var(--text-muted); stroke-width: 2px; pointer-events: stroke; cursor: pointer; }
-    .graph-edge:hover { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.8px !important; }
+    .graph-edge-hit { fill: none; stroke: transparent; stroke-width: 14px; pointer-events: stroke; cursor: pointer; }
+    .graph-edge:hover, .graph-edge.is-hovered-target { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 3.5px !important; }
+    .graph-edge.is-selected { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 4px !important; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 60%, transparent)); }
     .graph-edge.is-isolated { opacity: 1; stroke: var(--text-muted); stroke-dasharray: 5 4; }
     .graph-edge.is-inactive { stroke: var(--text-muted); stroke-dasharray: 1 5; opacity: 1; }
     .is-overview .graph-edge { opacity: 0.32; stroke-width: 4px; }
@@ -256,12 +258,17 @@
     .graph-node.is-dimmed { opacity: 0.45; }
     .module-box.is-dimmed, .app-box.is-dimmed { opacity: 0.3; filter: grayscale(1); }
     .graph-node.is-highlighted .node-card { stroke: var(--accent) !important; stroke-width: 3px !important; }
+    .graph-node.is-search-match .node-card { stroke: var(--accent) !important; stroke-width: 3.2px !important; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 45%, transparent)); }
     .graph-edge.is-dimmed { opacity: 0.15 !important; stroke: var(--text-muted) !important; stroke-width: 1.8px !important; filter: grayscale(1); animation: none; }
     .graph-edge.is-connected { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.5px !important; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 55%, transparent)); }
-    .has-hover-highlight .graph-node:not(.is-hover-connected) { opacity: 0.35; }
     .has-hover-highlight .graph-node.is-hover-connected { opacity: 1; }
-    .has-hover-highlight .graph-edge:not(.is-hover-connected) { opacity: 0.15 !important; }
+    .has-hover-highlight .graph-node.is-sticky-connected:not(.is-hover-connected) { opacity: 0.62; }
+    .has-hover-highlight .graph-node:not(.is-hover-connected):not(.is-sticky-connected) { opacity: 0.22; }
     .has-hover-highlight .graph-edge.is-hover-connected { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 2.5px !important; }
+    .has-hover-highlight .graph-edge.is-hovered-target { opacity: 1 !important; stroke: var(--accent) !important; stroke-width: 4px !important; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 65%, transparent)); }
+    .has-hover-highlight .graph-edge.is-sticky-connected:not(.is-hover-connected) { opacity: 0.45 !important; }
+    .has-hover-highlight .graph-edge:not(.is-hover-connected):not(.is-sticky-connected) { opacity: 0.12 !important; }
+    .graph-node.is-hovered-target .node-card { stroke: var(--node-selection-stroke) !important; stroke-width: 3.5px !important; }
     .graph-node.is-connected .node-card { stroke: color-mix(in srgb, var(--accent) 70%, var(--border-strong)) !important; stroke-width: 2.2px !important; }
     #btn-clear-selection[hidden], #btn-inspect-selection[hidden] { display: none; }
     #btn-toggle-inspector-bottom.has-selection { border-color: var(--accent); color: var(--accent); position: relative; }
@@ -611,3 +618,11 @@
     .raw-json-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0.6rem; background: var(--surface-2); border-bottom: 1px solid var(--border); }
     .raw-json-meta { font: 700 0.68rem var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .raw-json-body { margin: 0; padding: 0.6rem 0.75rem; overflow: auto; background: var(--source-panel-bg); color: var(--source-panel-text); font: 500 0.7rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .graph-node-callout { position: absolute; z-index: 26; max-width: min(440px, calc(100% - 24px)); max-height: min(260px, calc(100% - 24px)); overflow: auto; pointer-events: none; padding: 0.5rem 0.7rem; border-radius: 7px; background: var(--surface); border: 1.5px solid var(--border-strong); color: var(--text); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34); font: 500 0.72rem/1.45 var(--mono); }
+    [data-theme="light"] .graph-node-callout { background: #ffffff; border-color: #334155; color: #0f172a; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18); }
+    .graph-node-callout[hidden] { display: none; }
+    .callout-label { margin: 0; font: 700 0.72rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .callout-section { margin-top: 0.45rem; padding-top: 0.4rem; border-top: 1px solid var(--border); }
+    .callout-heading { font: 700 0.66rem/1.3 var(--sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 0.15rem; }
+    .callout-value { margin: 0; font: 600 0.7rem/1.4 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .callout-meta { font: 600 0.68rem/1.35 var(--sans); color: var(--text-muted); }
