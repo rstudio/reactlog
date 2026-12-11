@@ -169,9 +169,10 @@ def test_format_reactlog_html_accessible_palette():
                 assert (levels[1] + 0.05) / (levels[0] + 0.05) >= 4.5
 
         for marker in (
-            "#355c23" if is_light else shared["--state-ready"],
+            tokens["--timeline-idle"] if is_light else shared["--state-ready"],
             tokens["--timeline-output"],
             tokens["--timeline-mark"],
+            tokens["--timeline-cancelled"],
             tokens["--timeline-error"],
             tokens["--output"],
         ):
@@ -190,6 +191,7 @@ def test_format_reactlog_html_accessible_palette():
             "--state-invalidating",
             "--state-invalidated",
             "--state-error",
+            "--state-cancelled",
         ):
             fill = shared[state_token]
             for fg in ("#0f172a", "#1e293b", "#3b0764"):
@@ -551,7 +553,7 @@ def test_load_reactlog_json_consecutive_init_queue_empty() -> None:
     assert phases == ["init", "init", "init", "init", "interaction", "interaction"]
 
 
-def test_load_reactlog_json_coalesces_consecutive_invalidations():
+def test_load_reactlog_json_preserves_consecutive_invalidations():
     raw = [
         {"action": "define", "reactId": "r1", "label": "x", "type": "reactiveVal"},
         {"action": "define", "reactId": "r2", "label": "calc1", "type": "calc"},
@@ -569,13 +571,11 @@ def test_load_reactlog_json_coalesces_consecutive_invalidations():
         for e in events
         if e.get("action") in ("invalidate", "invalidateStart", "propagate")
     ]
-    assert len(inval_events) == 1
-    inval = inval_events[0]
-    assert inval["invalidated_node_ids"] == ["r2", "r3"]
-    assert inval["invalidated_node_labels"] == ["calc1", "calc2"]
-    assert inval["details"] == "Invalidated 2 reactive nodes"
-    assert inval["semantic_state"] == "invalidated"
-    assert inval["status"] == "affected"
+    assert len(inval_events) == 2
+    assert [e["node_id"] for e in inval_events] == ["r2", "r3"]
+    assert [e["node_label"] for e in inval_events] == ["calc1", "calc2"]
+    assert all(e["semantic_state"] == "invalidated" for e in inval_events)
+    assert all(e["status"] == "affected" for e in inval_events)
 
 
 def test_r_trace_normalizers_agree(page: Page):

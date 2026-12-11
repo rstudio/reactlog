@@ -46,10 +46,10 @@ def test_rendered_reports_replay_the_same_trace(page: Page, tmp_path: Path):
     for name in ("r.html", "python.html", "untimed.html"):
         page.goto((tmp_path / name).as_uri())
         scrubber = page.get_by_role("slider", name="Timeline step scrubber")
-        expect(scrubber).to_have_attribute("max", "7")
+        expect(scrubber).to_have_attribute("max", "8")
         expect(page.locator(".timeline-marker.is-mark")).to_have_count(1)
-        expect(scrubber).to_have_value("6")
-        scrubber.fill("5")
+        expect(scrubber).to_have_value("7")
+        scrubber.fill("6")
         node = page.locator('.graph-node[data-id="y"]')
         expect(node).to_contain_text("total")
         if name == "untimed.html":

@@ -14,6 +14,39 @@ from typing import Any, Dict, List, Optional, cast
 from ._format import TRACE_VERSION, check_trace_version
 
 _R_SENTINEL_REACT_IDS = frozenset({"rNoCtxReactId", "rNoCtx", "rDummyReactId"})
+_NON_OUTPUT_OBSERVER_RE = re.compile(r"^(?:observe(?:Event)?\b|reactive\.effect\b)", re.IGNORECASE)
+_SOURCE_TYPES = frozenset(
+    {
+        "input",
+        "reactiveval",
+        "reactivevalueskey",
+        "reactivevaluesnames",
+        "reactivevaluesaslist",
+        "reactivevaluesaslistall",
+    }
+)
+
+
+def _classify_node_type(ntype: Any, nid: str, label: str) -> tuple[str, str]:
+    clean_type = str(ntype).lower()
+    if clean_type in _SOURCE_TYPES or nid.startswith(("input:", "input$")):
+        return "source", "input"
+    if clean_type in ("observer", "output", "effect") or nid.startswith(
+        ("output:", "output$", "effect:")
+    ):
+        is_effect = (
+            clean_type == "effect"
+            or nid.startswith("effect:")
+            or (
+                clean_type == "observer"
+                and not nid.startswith(("output:", "output$"))
+                and bool(_NON_OUTPUT_OBSERVER_RE.match(label))
+            )
+        )
+        return "observer", ("effect" if is_effect else "output")
+    if clean_type in ("calc", "reactive", "observable"):
+        return "conductor", "calc"
+    return "conductor", clean_type
 
 
 def _is_plot_data_url(src: Any) -> bool:
@@ -306,34 +339,12 @@ def load_reactlog_json(
                 or existing.get("type")
                 or "calc"
             )
-            role = "conductor"
-            clean_type = str(ntype).lower()
-            if clean_type in (
-                "input",
-                "reactiveval",
-                "reactivevalueskey",
-                "reactivevaluesnames",
-                "reactivevaluesaslist",
-                "reactivevaluesaslistall",
-            ) or nid_str.startswith("input:"):
-                role = "source"
-                clean_type = "input"
-            elif (
-                clean_type in ("observer", "output", "effect")
-                or nid_str.startswith("output:")
-                or nid_str.startswith("effect:")
-            ):
-                role = "observer"
-                clean_type = "output"
-            elif clean_type in ("calc", "reactive", "observable"):
-                role = "conductor"
-                clean_type = "calc"
-
             resolved_lbl = (
                 str(raw_lbl)
                 if raw_lbl and str(raw_lbl) != nid_str
                 else str(existing.get("label") or raw_lbl or nid_str)
             )
+            role, clean_type = _classify_node_type(ntype, nid_str, resolved_lbl)
             name_val = (
                 nid_str.split(":", 1)[1]
                 if ":" in nid_str
@@ -492,28 +503,7 @@ def load_reactlog_json(
             and str(nid) not in _R_SENTINEL_REACT_IDS
             and (str(nid) not in nodes_map or action == "define")
         ):
-            role = "conductor"
-            clean_type = str(ntype).lower()
-            if clean_type in (
-                "input",
-                "reactiveval",
-                "reactivevalueskey",
-                "reactivevaluesnames",
-                "reactivevaluesaslist",
-                "reactivevaluesaslistall",
-            ) or str(nid).startswith("input:"):
-                role = "source"
-                clean_type = "input"
-            elif (
-                clean_type in ("observer", "output", "effect")
-                or str(nid).startswith("output:")
-                or str(nid).startswith("effect:")
-            ):
-                role = "observer"
-                clean_type = "output"
-            elif clean_type in ("calc", "reactive", "observable"):
-                role = "conductor"
-                clean_type = "calc"
+            role, clean_type = _classify_node_type(ntype, str(nid), str(lbl))
 
             name_val = str(nid).split(":", 1)[1] if ":" in str(nid) else str(nid)
             nodes_map[str(nid)] = {
@@ -537,38 +527,16 @@ def load_reactlog_json(
                 step=step_idx,
                 label=mark_label,
                 timestamp=t_ms,
-                time_sec=round(t_sec, 3),
+                time_sec=t_sec,
                 session=session,
             )
             # Loaded logs have no `action_waves`; the viewer builds waves itself
             # and turns this into the same bookmark wave generated logs get.
             ev_dict["mark_wave"] = _mark_wave(
-                label=mark_label, time_sec=round(t_sec, 3), step=step_idx, index=0
+                label=mark_label, time_sec=t_sec, step=step_idx, index=0
             )
         else:
             is_inval = action in ("invalidate", "invalidateStart", "propagate")
-            if (
-                is_inval
-                and normalized_events
-                and normalized_events[-1].get("action")
-                in ("invalidate", "invalidateStart", "propagate")
-                and normalized_events[-1].get("phase") == phase
-            ):
-                prev = normalized_events[-1]
-                if nid:
-                    nid_str = str(nid)
-                    if nid_str not in prev.setdefault("invalidated_node_ids", []):
-                        prev["invalidated_node_ids"].append(nid_str)
-                if lbl:
-                    lbl_str = str(lbl)
-                    if lbl_str not in prev.setdefault("invalidated_node_labels", []):
-                        prev["invalidated_node_labels"].append(lbl_str)
-                count = len(prev.get("invalidated_node_ids", []))
-                prev["details"] = (
-                    f"Invalidated {count} reactive node{'s' if count != 1 else ''}"
-                )
-                continue
-
             ev_dict = _make_event(
                 step=step_idx,
                 event=action,
@@ -579,7 +547,7 @@ def load_reactlog_json(
                 node_type=str(ntype) if ntype else None,
                 status=status,
                 timestamp=t_ms,
-                time_sec=round(t_sec, 3),
+                time_sec=t_sec,
                 value=val_str,
                 edge_from=(
                     str(dep_from) if (action == "dependsOn" or dep_from) else None
@@ -612,7 +580,7 @@ def load_reactlog_json(
                     )
         if isolated:
             ev_dict["isolate"] = True
-        for key in ("error", "source_file", "line", "ctxId"):
+        for key in ("error", "source_file", "line", "ctxId", "silentCancel", "cancelled", "reason", "propagatedFrom"):
             if key in item:
                 ev_dict[key] = item[key]
         preview = item.get("plot")
