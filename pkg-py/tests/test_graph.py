@@ -1108,3 +1108,18 @@ def test_canvas_callout_debounce_expansion_and_3_tier_hover_focus(page: Page) ->
     page.mouse.move(0, 0)
     page.locator("#reactlog-svg").click(position={"x": 15, "y": 15})
     expect(callout).to_be_hidden()
+
+
+def test_large_graph_keeps_node_labels_visible_when_zoomed_out(page: Page) -> None:
+    nodes = [
+        {"id": f"n{i}", "label": f"node_{i}", "type": "calc", "role": "conductor"}
+        for i in range(205)
+    ]
+    edges = [{"from": f"n{i}", "to": f"n{i + 1}"} for i in range(204)]
+    data = {"nodes": nodes, "edges": edges, "events": [{"action": "idle", "time": 0.1}]}
+    load_graph_report(page, format_reactlog_html(data, ""))
+    expect(page.locator("#graph-content")).to_have_class(re.compile(r"\bis-overview\b"))
+    expect(page.locator("#viewport-g")).to_have_class(re.compile(r"\bis-zoomed-out\b"))
+    expect(page.locator('.graph-node[data-id="n0"] text').first).to_have_css(
+        "visibility", "visible"
+    )

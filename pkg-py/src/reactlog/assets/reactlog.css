@@ -230,7 +230,6 @@
     .graph-edge.is-isolated { opacity: 1; stroke: var(--text-muted); stroke-dasharray: 5 4; }
     .graph-edge.is-inactive { stroke: var(--text-muted); stroke-dasharray: 1 5; opacity: 1; }
     .is-overview .graph-edge { opacity: 0.32; stroke-width: 4px; }
-    .is-zoomed-out .is-overview .graph-node text { visibility: hidden; }
     .is-zoomed-out .is-overview .graph-node:not(.is-selected) .node-card { filter: none; }
     .legend-swatch { width: 14px; height: 14px; border: 1.5px solid var(--node-stroke); border-radius: 4px; }
     .legend-line { display: inline-block; width: 16px; border-top: 2px solid var(--text-muted); }
